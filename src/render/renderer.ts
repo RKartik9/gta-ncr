@@ -4,14 +4,15 @@ import { ssao } from 'three/addons/tsl/display/SSAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
-import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
+import { FixedClusteredLighting } from './clustered.ts';
 import type { Quality } from '../config.ts';
 
 export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality, forceWebGL: boolean) {
   // WebGPU where the browser has it, WebGL 2 otherwise: same scene, same materials.
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance' });
   await renderer.init();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatio));
+  stableBufferNames(renderer);
+  renderer.setPixelRatio(topRatio(quality));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   // ACES gives the shoulder and mid-tone punch; the grade in createPipeline() puts back the saturation it eats.
   // (Neutral kept colours true but flat; AgX washed the city out to grey.) DayNight sets the exposure.
@@ -21,7 +22,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // Forward+ on WebGPU: plain point lights (headlight pools, far lamps) cost only where they reach, so there can be
   // dozens. Spots and the sun are lit as before. WebGL has no compute for it.
-  if (!forceWebGL && backendName(renderer) === 'WebGPU') renderer.lighting = new ClusteredLighting(256, 32, 24, 32);
+  if (!forceWebGL && backendName(renderer) === 'WebGPU') renderer.lighting = new FixedClusteredLighting(256, 32, 24, 32);
   return renderer;
 }
 
@@ -34,9 +35,15 @@ export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality
  * what is slow (a smaller picture does nothing for that but blur it).
  */
 export function resolutionGovernor(renderer: THREE.WebGPURenderer, quality: Quality) {
-  const top = Math.min(window.devicePixelRatio, quality.pixelRatio);
-  const floor = Math.min(top, quality.minPixelRatio);
+  let top = topRatio(quality);
+  let floor = Math.min(top, quality.minPixelRatio);
   let ratio = renderer.getPixelRatio();
+  // a bigger window (or the game moved to the denser screen) lowers the ceiling at once; a smaller one raises it
+  addEventListener('resize', () => {
+    top = topRatio(quality);
+    floor = Math.min(top, quality.minPixelRatio);
+    if (ratio > top + 0.01) renderer.setPixelRatio((ratio = top));
+  });
   let avg = 1 / 60, cpu = 0, timer = 0, hold = 5;
   return (dt: number, cpuMs: number) => {
     avg += (dt - avg) * 0.05;
@@ -51,11 +58,46 @@ export function resolutionGovernor(renderer: THREE.WebGPURenderer, quality: Qual
     if (avg > 1 / 50 && gpuBound) next = Math.max(floor, ratio - 0.25);
     else if (avg < 1 / 58) next = Math.min(top, ratio + 0.25);
     if (Math.abs(next - ratio) > 0.01) {
+      // a while at the new size before it is judged again, so it never see-saws: short after a step down (a game
+      // that is still too slow should not wait twenty seconds for the next), long after a step up
+      hold = next < ratio ? 4 : 20;
       ratio = next;
       renderer.setPixelRatio(ratio);
-      hold = 20; // a while at the new size before it is judged again, so it never see-saws
     }
   };
+}
+
+/**
+ * The WebGPU shader writer names a buffer it has no name for after the buffer's own id ("NodeBuffer_727155"), and
+ * every skinned figure has a buffer of its own, its bones: so no two figures' shaders were the same text, each
+ * copy of a person was a new pipeline for the graphics driver to compile (half a second to several seconds of the
+ * picture frozen on this machine's card), however many of the same person had been drawn before. Here each
+ * shader numbers its own unnamed buffers in the order it meets them, so the same figure writes the same shader.
+ */
+function stableBufferNames(renderer: THREE.WebGPURenderer) {
+  type Builder = { getUniformFromNode(node: unknown, type: string, stage: string, name?: string | null): { name: string } };
+  const backend = renderer.backend as unknown as { createNodeBuilder?: (object: THREE.Object3D, renderer: THREE.WebGPURenderer) => Builder };
+  if (!(backend as { isWebGPUBackend?: boolean }).isWebGPUBackend || !backend.createNodeBuilder) return;
+  const proto = Object.getPrototypeOf(backend.createNodeBuilder(new THREE.Object3D(), renderer)) as Builder;
+  const own = proto.getUniformFromNode;
+  const names = new WeakMap<object, Map<object, string>>();
+  proto.getUniformFromNode = function (node, type, stage, name) {
+    const uniform = own.call(this, node, type, stage, name);
+    if (!name && /^NodeBuffer_\d+$/.test(uniform.name)) {
+      let mine = names.get(this);
+      if (!mine) names.set(this, (mine = new Map()));
+      let stable = mine.get(uniform);
+      if (stable === undefined) mine.set(uniform, (stable = `NodeBuffer_n${mine.size}`));
+      uniform.name = stable;
+    }
+    return uniform;
+  };
+}
+
+/** The render scale a preset starts at and never goes past: its own, but no more pixels than its budget. */
+export function topRatio(quality: Quality) {
+  const budget = Math.sqrt((quality.maxMegapixels * 1e6) / Math.max(1, window.innerWidth * window.innerHeight));
+  return Math.max(0.5, Math.min(window.devicePixelRatio, quality.pixelRatio, budget));
 }
 
 export function backendName(renderer: THREE.WebGPURenderer) {
@@ -102,6 +144,7 @@ export function setupShadows(sun: THREE.DirectionalLight, lightDir: THREE.Vector
 export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, quality: Quality) {
   const pipeline = new THREE.RenderPipeline(renderer);
   const scenePass = pass(scene, camera, { samples: quality.msaa });
+  const prePassOf: { pass: ReturnType<typeof pass> | null } = { pass: null };
 
   if (quality.ambientOcclusion) {
     // Depth and normals first, so contact shadows can darken only the ambient light.
@@ -109,6 +152,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
     prePass.transparent = false;
     prePass.setMRT(mrt({ output: packNormalToRGB(normalView) }));
     prePass.getTexture('output').type = THREE.UnsignedByteType;
+    prePassOf.pass = prePass;
     const normals = sample((uv) => unpackRGBToNormal(prePass.getTextureNode().sample(uv)));
     const aoPass = ssao(prePass.getTextureNode('depth'), normals, camera);
     aoPass.radius.value = 1.4;
@@ -127,8 +171,43 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   // No MSAA on low: FXAA smooths the edges for almost nothing.
   pipeline.outputNode = quality.msaa ? graded : fxaa(graded);
   pipeline.outputColorTransform = false;
+  const passes = [scenePass, ...(prePassOf.pass ? [prePassOf.pass] : [])];
   return {
     pipeline,
+    /**
+     * Builds the shaders `object` will be drawn with, in the background, before it is first seen. The renderer would
+     * otherwise build each one in the middle of the frame that first shows it, a twentieth of a second or more each:
+     * a new street of buildings or a car coming round the corner froze the picture. They are built for the passes
+     * the scene is really drawn in (compileAsync on its own builds them for the screen, which nothing is drawn to
+     * but the finished picture), and for everything in the object whether or not it is in view or shown just now.
+     */
+    async compile(object: THREE.Object3D) {
+      const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
+      object.traverse((o) => {
+        if (!o.visible) hidden.push(o);
+        if (o.frustumCulled) culled.push(o);
+      });
+      for (const o of hidden) o.visible = true;
+      for (const o of culled) o.frustumCulled = false;
+      const target = renderer.getRenderTarget(), mrt = renderer.getMRT(), within = renderer.contextNode, waits: Promise<void>[] = [];
+      try {
+        for (const p of passes) {
+          renderer.setRenderTarget(p.renderTarget);
+          renderer.setMRT(p.getMRT());
+          // a pass with a context of its own (the ambient occlusion) draws in it, made on its first frame
+          renderer.contextNode = (p as unknown as { _contextNodeCache: { context: typeof within } | null })._contextNodeCache?.context ?? within;
+          // the objects are gathered, and their builds begun, before the first await inside
+          waits.push(renderer.compileAsync(object, camera, scene));
+        }
+      } finally {
+        renderer.setRenderTarget(target);
+        renderer.setMRT(mrt);
+        renderer.contextNode = within;
+        for (const o of hidden) o.visible = false;
+        for (const o of culled) o.frustumCulled = true;
+      }
+      await Promise.all(waits);
+    },
     /** night: 0 by day, 1 at night. Lamps and windows bloom at night without blowing out the daytime sun on glass. */
     setNight(night: number) {
       // nights a touch flatter and cooler, so lamps carry the colour rather than the grade

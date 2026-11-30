@@ -7,6 +7,12 @@ export interface Quality {
   pixelRatio: number;
   minPixelRatio: number;
   maxPixelRatio: number;
+  /**
+   * most megapixels a frame may be drawn at, whatever the window and the screen's density: a 4K screen at the
+   * preset's scale is four to six times the pixels of a 1080p one, and every one of them is shaded, antialiased
+   * and blurred for ambient occlusion
+   */
+  maxMegapixels: number;
   shadowCascades: number;
   shadowMapSize: number;
   shadowFar: number;
@@ -36,19 +42,19 @@ export interface Quality {
 // whole scene again, so they are kept for the top presets.
 const PRESETS: Record<QualityName, Quality> = {
   low: {
-    name: 'low', pixelRatio: 0.75, minPixelRatio: 0.5, maxPixelRatio: 1, shadowCascades: 1, shadowMapSize: 1024, shadowFar: 70,
+    name: 'low', pixelRatio: 0.75, minPixelRatio: 0.5, maxPixelRatio: 1, maxMegapixels: 0.9, shadowCascades: 1, shadowMapSize: 1024, shadowFar: 70,
     ambientOcclusion: false, bloom: false, msaa: 0, treeDensity: 0.35, anisotropy: 2, lampLights: 2, headlightShadow: false, drawDistance: 240, detailDistance: 90, traffic: 22, pedestrians: 14, fighters: 3, fog: 0.005,
   },
   medium: {
-    name: 'medium', pixelRatio: 1, minPixelRatio: 0.6, maxPixelRatio: 1.25, shadowCascades: 1, shadowMapSize: 2048, shadowFar: 120,
+    name: 'medium', pixelRatio: 1, minPixelRatio: 0.6, maxPixelRatio: 1.25, maxMegapixels: 1.6, shadowCascades: 1, shadowMapSize: 2048, shadowFar: 120,
     ambientOcclusion: false, bloom: true, msaa: 0, treeDensity: 0.6, anisotropy: 4, lampLights: 4, headlightShadow: false, drawDistance: 320, detailDistance: 140, traffic: 32, pedestrians: 26, fighters: 4, fog: 0.0037,
   },
   high: {
-    name: 'high', pixelRatio: 1.25, minPixelRatio: 0.75, maxPixelRatio: 1.5, shadowCascades: 2, shadowMapSize: 2048, shadowFar: 200,
+    name: 'high', pixelRatio: 1.25, minPixelRatio: 0.75, maxPixelRatio: 1.5, maxMegapixels: 2.4, shadowCascades: 2, shadowMapSize: 2048, shadowFar: 200,
     ambientOcclusion: true, bloom: true, msaa: 4, treeDensity: 0.85, anisotropy: 8, lampLights: 6, headlightShadow: false, drawDistance: 420, detailDistance: 220, traffic: 44, pedestrians: 40, fighters: 6, fog: 0.0029,
   },
   ultra: {
-    name: 'ultra', pixelRatio: 2, minPixelRatio: 1, maxPixelRatio: 2, shadowCascades: 3, shadowMapSize: 2048, shadowFar: 320,
+    name: 'ultra', pixelRatio: 2, minPixelRatio: 1, maxPixelRatio: 2, maxMegapixels: 4, shadowCascades: 3, shadowMapSize: 2048, shadowFar: 320,
     ambientOcclusion: true, bloom: true, msaa: 4, treeDensity: 1, anisotropy: 16, lampLights: 12, headlightShadow: true, drawDistance: 600, detailDistance: 350, traffic: 64, pedestrians: 60, fighters: 8, fog: 0.002,
   },
 };
@@ -65,6 +71,8 @@ export interface Gpu {
   name: string;
   /** software: no graphics card at all, the processor is drawing. integrated: the small one built into the processor. */
   kind: 'software' | 'integrated' | 'dedicated' | 'unknown';
+  /** a graphics card of its own, but one of the small ones (a laptop's GTX 1650, an MX, an RX 550) */
+  entry: boolean;
 }
 
 /**
@@ -88,7 +96,8 @@ export function detectGpu(): Gpu {
     : /swiftshader|llvmpipe|software|basic render|warp/i.test(name) ? 'software'
     : /intel(?!.*\barc\b)|radeon\(tm\) graphics|radeon (r\d|hd|vega)|adreno|mali|powervr/i.test(name) ? 'integrated'
     : 'dedicated';
-  return { name, kind };
+  const entry = kind === 'dedicated' && /(gtx ?(9d0|10[1-5]0|16[3-5]0)|mx ?d{3}|gt ?d{3,4}|quadro (p|t|m)d{3,4}|td{3,4}|rtx ?(2050|3050 (laptop|6gb))|rx ?(4d0|5[0-5]0|6[45]00)|radeon (r[579]|hd|pro w?d{4}))/i.test(name);
+  return { name, kind, entry };
 }
 
 /** The preset to start from when nobody has chosen one: light on phones and small machines, high on big ones. */
@@ -99,6 +108,9 @@ function autoQuality(gpu: Gpu): QualityName {
   const memory = nav.deviceMemory ?? 8;
   // the graphics card decides far more than the processor: a twelve-core laptop on its built-in graphics is a small machine
   if (touch || memory <= 4 || cores <= 4 || gpu.kind === 'software' || gpu.kind === 'integrated') return 'low';
+  // An entry-level card is not a big machine however many cores sit beside it: a GTX 1650 on high (4x MSAA,
+  // ambient occlusion, two shadow cascades) drew a frame in a second and a half.
+  if (gpu.entry) return 'medium';
   // high (4x MSAA, two shadow cascades) only on big machines; 8-core laptops lagged on it
   if (!('gpu' in navigator) || cores <= 8) return 'medium';
   return 'high';

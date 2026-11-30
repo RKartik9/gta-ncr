@@ -31,6 +31,8 @@ export class Streamer {
   readonly cells = new Map<string, Cell>();
   /** every loaded cell's map data, for road lookups */
   tiles: Tile[] = [];
+  /** the shaders of a cell built before it is shown (see createPipeline's compile); until set, a cell is shown at once */
+  prepare: (group: THREE.Object3D) => Promise<void> = async () => {};
   /** called after a cell arrives or leaves */
   onChange: (added: Cell | null, removedKey: string | null) => void = () => {};
   /** how long building may hold each frame: generous behind the loading screen, tight while driving */
@@ -128,6 +130,7 @@ export class Streamer {
       physics.push(addProps(this.world, [], [loose]));
     }
     chunks.freeze();
+    await this.prepare(chunks.group).catch((err) => console.warn(`map cell ${key}: shaders not readied`, err));
     await budget.wait();
     const cell: Cell = { key, tile, chunks, physics, lampHeads: props.lampHeads };
     this.pending.delete(key);

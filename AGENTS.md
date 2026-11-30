@@ -21,7 +21,7 @@ QUICK=name EVAL='<js expression, may be async>' node tools/dev/shots.mjs /tmp/sh
 
 `QUICK` runs `EVAL` in the page, saves one screenshot as `<name>.jpg` and prints `game.state()` and any console
 errors (it ends by throwing "quick run": that is expected). `window.game` exposes `combat`, `pedestrians`,
-`traffic`, `vehicle` and `debug.director` for driving scenarios from `EVAL`. The warning
+`traffic`, `vehicle`, `phone` and `debug.director` for driving scenarios from `EVAL`. The warning
 `Vertex attribute "uv1" not found on geometry` is long-standing and comes from a car model.
 
 ## Conventions

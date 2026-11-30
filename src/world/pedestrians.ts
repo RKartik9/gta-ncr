@@ -188,6 +188,8 @@ export class Pedestrians {
   onStruck?: (w: Walker, vx: number, vz: number) => boolean;
   private ready = false;
   private started = false;
+  /** resolves once every figure there is has been loaded and frozen into its frames */
+  loaded: Promise<void> = Promise.resolve();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private p = new THREE.Vector3();
@@ -211,7 +213,7 @@ export class Pedestrians {
     }
     if (!count) return;
     // every figure that loads joins the crowd; one that does not is left out
-    void Promise.all(FIGURES.map(([file, height]) => walkCycle(file, height, count, scene).catch((err) => {
+    this.loaded = Promise.all(FIGURES.map(([file, height]) => walkCycle(file, height, count, scene).catch((err) => {
       console.warn(`Pedestrian ${file} could not be loaded`, err);
       return null;
     }))).then((cycles) => {

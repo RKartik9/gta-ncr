@@ -28,9 +28,12 @@ import { CAMERA_MODES, CameraDirector, type CameraMode } from './camera/director
 import { Hud, chooseStart, hideLoading, setLoading } from './hud/hud.ts';
 import { Sound } from './audio/sound.ts';
 import { Music } from './audio/music.ts';
+import { Phone } from './phone/phone.ts';
 import { type CarRef, Combat } from './character/combat.ts';
 
 const RESUME = 'delhi-drive:resume';
+/** physics steps a frame may catch up at most: a slow frame that is made up with five steps of the whole world makes the next one slow too, and the picture locks up; past three the game slows down instead */
+const MAX_STEPS = 3;
 
 async function boot() {
   const gpu = detectGpu();
@@ -193,7 +196,7 @@ async function boot() {
     // game keeps running (and the toast shows) instead of stalling on the first frame with the new car.
     hud.say(`Bringing the ${CARS[next].name} round…`);
     const incoming = await getModel(CARS[next]);
-    await renderer.compileAsync(incoming.group, camera, scene);
+    await compile(incoming.group);
     const p = vehicle.body.translation();
     const heading = vehicle.heading;
     // the road under the old car (a flyover deck, or the ground below one), for the new one to stand on
@@ -220,7 +223,8 @@ async function boot() {
 
   const shadows = setupShadows(sun, daynight.lightDir, quality);
   director.onLensChange = shadows.refit;
-  const { pipeline, setNight } = createPipeline(renderer, scene, camera, quality);
+  const { pipeline, setNight, compile } = createPipeline(renderer, scene, camera, quality);
+  streamer.prepare = compile;
   onNight(setNight);
 
   // Headlights: on by themselves after dusk; L overrides until the next dusk or dawn.
@@ -255,7 +259,6 @@ async function boot() {
 
   const sound = new Sound();
   const earAhead = new THREE.Vector3(), aimDir = new THREE.Vector3();
-  let warmFrames = 0;
   sound.setCar(model.spec);
   const music = new Music();
   music.resumeOnGesture();
@@ -287,7 +290,7 @@ async function boot() {
   keys.on('Mouse0', () => !hud.menuOpen && !bigmap.open && combat.attack());
   // Esc gives the mouse back (the browser sees to that), and the game pauses as it does for Esc at the wheel.
   document.addEventListener('pointerlockchange', () => {
-    if (!document.pointerLockElement && combat.onFoot && !hud.menuOpen && !bigmap.open) hud.toggleMenu(true);
+    if (!document.pointerLockElement && combat.onFoot && !hud.menuOpen && !bigmap.open && !phone.isOpen) hud.toggleMenu(true);
   });
   keys.on('KeyV', () => void switchCar());
   // GPS: the big map (M) sets a waypoint; the route is worked out over every road once the overview is in.
@@ -313,6 +316,35 @@ async function boot() {
     if (open && document.pointerLockElement) document.exitPointerLock();
   };
   keys.on('KeyM', () => toggleMap());
+
+  // The phone (P): it comes out over the game, which carries on behind it. Its torch is a real light, put in the
+  // scene now and left at nothing: a light added later would have every material's shader built again.
+  const torch = new THREE.SpotLight(0xfff2dc, 0, 45, 0.5, 0.6, 1.4);
+  scene.add(torch, torch.target);
+  let torchLevel = 0;
+  const torchDir = new THREE.Vector3();
+  const phone = new Phone(document.getElementById('phone')!, {
+    hour: () => daynight.hour,
+    torch: (level) => (torchLevel = level),
+    openMap: () => {
+      phone.toggle(false);
+      toggleMap(true);
+    },
+    quietRadio: () => music.stop(),
+    place: () => neighbourhood(carPos().x, carPos().z),
+    where: () => {
+      // metres east and south of the map's origin, back to degrees
+      const p = carPos(), o = grid.origin;
+      const lat = o.lat - p.z / 111_320;
+      return { lat, lon: o.lon + p.x / (111_320 * Math.cos((lat * Math.PI) / 180)) };
+    },
+  });
+  // the mouse is wanted for the phone's screen: on foot it is let go, and a click on the game no longer takes it back
+  phone.onToggle = (open) => {
+    director.holdMouse = !open;
+    if (open && document.pointerLockElement) document.exitPointerLock();
+  };
+  keys.on('KeyP', () => !hud.menuOpen && !bigmap.open && phone.toggle());
   // on the map, the controller's face buttons work the waypoint instead of the car
   keys.on('PadA', () => bigmap.open && bigmap.pickCentre());
   keys.on('KeyR', () => (bigmap.open ? toggleMap(false) : combat.onFoot ? (combat.weapon ? combat.reload() : combat.kick()) : resetCar()));
@@ -327,7 +359,8 @@ async function boot() {
     daynight.running = !daynight.running;
     hud.say(daynight.running ? 'Time running' : 'Time paused');
   });
-  keys.on('Escape', () => (bigmap.open ? toggleMap(false) : hud.toggleMenu()));
+  // Esc on the phone works like its home bar: back out of the app, then put the phone away
+  keys.on('Escape', () => (bigmap.open ? toggleMap(false) : phone.isOpen && !hud.menuOpen ? phone.back() : hud.toggleMenu()));
   keys.onPadChange = (name) => {
     console.info(name ? `[controller] connected: ${name}` : '[controller] disconnected');
     hud.say(name ? `Controller connected: ${name}` : 'Controller disconnected');
@@ -529,6 +562,28 @@ async function boot() {
     carLamps.set(false, false);
   }
 
+  // Everyone who can turn up on foot, the crowd's every frame of walking, every kind of traffic, the rifles and
+  // the blood: their shaders built now, behind the loading screen, and each drawn for real for two frames (a
+  // thousandth of its size in front of the camera) so its shadow's are too. Built when first seen instead, each
+  // froze the picture for a moment: the first time the player got out, the first fight, the first crowd.
+  setLoading('Getting the people ready…', false, 0.98);
+  await Promise.all([combat.ready, pedestrians.loaded]).catch((err) => console.warn('Not all the people loaded', err));
+  {
+    const ahead = new THREE.Vector3();
+    camera.getWorldDirection(ahead);
+    combat.warm.position.copy(camera.position).addScaledVector(ahead, 5);
+    combat.warm.scale.setScalar(0.001);
+    scene.add(combat.warm);
+    combat.armoury.warm(combat.warm.position);
+    await compile(scene).catch((err) => console.warn('Shaders not readied', err));
+    for (let i = 0; i < 2; i++) {
+      pipeline.render();
+      await new Promise(requestAnimationFrame);
+    }
+    scene.remove(combat.warm);
+    combat.armoury.warm(null);
+  }
+
   renderer.setAnimationLoop((now: number) => {
     const began = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -544,7 +599,7 @@ async function boot() {
     const foot = combat.onFoot;
     const input = foot ? PARKED : keys.drive();
     let steps = 0;
-    while (lag >= STEP && steps < 5) {
+    while (lag >= STEP && steps < MAX_STEPS) {
       previous.p.copy(current.p);
       previous.q.copy(current.q);
       vehicle.update(input, STEP);
@@ -565,7 +620,7 @@ async function boot() {
       lag -= STEP;
       steps++;
     }
-    if (steps === 5) lag = 0;
+    if (steps === MAX_STEPS) lag = 0;
     if (foot) {
       // nobody walks into the sea either
       const p = combat.player.pos;
@@ -682,30 +737,23 @@ async function boot() {
       hud.setRoad(hit && hit.distance < 25 ? hit.road.name! : '');
     }
 
-    // compileAsync makes the main pass's shaders, not the shadow's or the ambient occlusion's: the figures and the
-    // rifles are drawn for real for two frames, a thousandth of their size in front of the camera, so the first time
-    // the player gets out is not a quarter-second stall
-    const warming = warmFrames > 0 && !combat.onFoot;
-    if (warming) {
-      camera.getWorldDirection(aimDir);
-      combat.warm.position.copy(camera.position).addScaledVector(aimDir, 5);
-      combat.warm.scale.setScalar(0.001);
-      scene.add(combat.warm);
-      combat.armoury.warm(combat.warm.position);
+    // the torch shines from the player's chest on foot, from the camera at the wheel, the way the camera looks
+    torch.intensity = torchLevel * 320;
+    if (torchLevel > 0) {
+      camera.getWorldDirection(torchDir);
+      if (foot) torch.position.set(here.x, here.y + 1.35, here.z).addScaledVector(torchDir, 0.35);
+      else torch.position.copy(camera.position);
+      torch.target.position.copy(torch.position).addScaledVector(torchDir, 12);
     }
     pipeline.render();
-    if (warming && --warmFrames === 0) {
-      scene.remove(combat.warm);
-      combat.armoury.warm(null);
-    }
+    // the phone's camera reads the frame just drawn, before the browser shows it and clears it
+    phone.frame(canvas);
     governor(dt, performance.now() - began);
 
     if (firstFrame) {
       firstFrame = false;
       hideLoading();
       prefetchNext();
-      // the people who can be fought, drawn once out of sight: nobody waits for shaders at the first punch
-      void combat.ready.then(() => renderer.compileAsync(combat.warm, camera, scene)).then(() => (warmFrames = 2)).catch((err) => console.warn('Figures not readied', err));
       if (gpu.kind === 'software' || otherCard) hud.say(`Drawing on ${gpu.name}: slow graphics. Esc › Graphics says how to use a faster card.`, 9000);
     }
     perf.frames++;
@@ -738,6 +786,7 @@ async function boot() {
       traffic,
       pedestrians,
       combat,
+      phone,
       debug: { THREE, scene, sun, renderer, camera, director },
       get vehicle() {
         return vehicle;

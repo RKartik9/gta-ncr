@@ -1,28 +1,4 @@
-// Engine sound made from scratch: individual cylinder firings rendered into short loops at two engine speeds and
-// crossfaded between, rather than one recording pitched up until it sounds like a toy. After the combustion synth
-// in mrdoob's slop-newyork (https://github.com/mrdoob/slop-newyork, MIT, © mrdoob).
-
-const random = (seed: number) => {
-  let s = seed >>> 0;
-  return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
-};
-
-/** Zero mean, then scaled to an RMS level without letting the peak past `ceiling`. */
-function normalise(buffer: AudioBuffer, rms: number, ceiling = 0.9) {
-  const d = buffer.getChannelData(0);
-  let mean = 0;
-  for (const v of d) mean += v;
-  mean /= d.length;
-  let energy = 0, peak = 0;
-  for (let i = 0; i < d.length; i++) {
-    d[i] -= mean;
-    energy += d[i] * d[i];
-    peak = Math.max(peak, Math.abs(d[i]));
-  }
-  const k = Math.min(ceiling / Math.max(peak, 1e-4), rms / Math.max(Math.sqrt(energy / d.length), 1e-4));
-  for (let i = 0; i < d.length; i++) d[i] *= k;
-  return buffer;
-}
+import { type BankData, RATE, makeBank } from './engineSynth.ts';
 
 export interface Bank {
   low: AudioBuffer;
@@ -34,60 +10,75 @@ export interface Bank {
 }
 
 /**
- * Twenty four-stroke cycles of `cylinders` firings, each a sharp pressure pulse plus the exhaust's ring. Every
- * cylinder is a little stronger or later than the next, as a real one is: that unevenness is the engine's voice.
- * The pulse keeps its length in seconds whatever the speed, so the high bank is made at its own speed.
+ * Each kind of engine's sound is rendered once, in a worker: on the main thread a V12's took 70 ms and an
+ * auto-rickshaw's 12, each a frozen frame the moment it was first needed (the first key press, the first bus).
  */
-function makeBank(ctx: BaseAudioContext, cylinders: number, diesel: boolean, seed: number): Bank {
-  const rate = ctx.sampleRate, cycles = 20, lowRpm = 1200, highRpm = diesel ? 2400 : 3600;
-  const mech = ctx.createBuffer(1, Math.round((cycles * 120 / lowRpm) * rate), rate);
-  const r = random(seed);
-  const strength = Array.from({ length: cylinders }, () => 0.83 + r() * 0.34);
-  const late = Array.from({ length: cylinders }, () => (r() - 0.5) * 0.035);
-  // big engines ring low; a single-cylinder auto-rickshaw rattles higher
-  const ring = (diesel ? 93 : cylinders >= 8 ? 105 : cylinders === 6 ? 118 : cylinders === 1 ? 190 : 145) * (0.97 + r() * 0.06);
-  const duration = Math.round(rate * (diesel ? 0.062 : cylinders === 1 ? 0.07 : 0.048));
+const ready = new Map<string, BankData>();
+const asked = new Map<string, Promise<BankData>>();
+const made = new WeakMap<BaseAudioContext, Map<string, Bank>>();
+const keyOf = (cylinders: number, diesel: boolean) => `${cylinders}${diesel ? 'd' : ''}`;
+let worker: Worker | null | undefined;
+const waiting = new Map<string, (d: BankData) => void>();
 
-  const exhaust = (rpm: number, clatter?: Float32Array) => {
-    const length = Math.round((cycles * 120 / rpm) * rate);
-    const buffer = ctx.createBuffer(1, length, rate);
-    const p = buffer.getChannelData(0);
-    const interval = length / (cycles * cylinders);
-    // the same timing in both banks, so crossfading between them does not smear the beat
-    const timing = random(seed), noise = random(seed ^ 0x65786861);
-    for (let f = 0; f < cycles * cylinders; f++) {
-      const c = f % cylinders;
-      let i = (Math.round((f + late[c] + (timing() - 0.5) * 0.012) * interval) + length) % length;
-      const s = strength[c] * (0.92 + timing() * 0.16);
-      const decay = (diesel ? 0.019 : 0.012) * (0.95 + timing() * 0.1);
-      let low = 0;
-      for (let k = 0; k < duration; k++) {
-        const t = k / rate;
-        const white = noise() * 2 - 1;
-        low += (white - low) * 0.16;
-        const attack = 1 - Math.exp(-t / 0.00065);
-        const tail = Math.exp(-t / decay);
-        const release = Math.exp(-t / 0.0022) - 0.36 * Math.exp(-t / 0.009);
-        p[i] += s * attack * (release + Math.sin(2 * Math.PI * ring * t) * tail * 0.34 + low * tail * (diesel ? 0.5 : 0.28));
-        if (clatter) {
-          const vt = Math.max(0, t - 0.009);
-          const valve = t > 0.009 ? Math.exp(-vt / 0.0016) * (white * 0.65 + Math.sin(vt * 14900) * 0.12) : 0;
-          clatter[i] += s * (white * attack * Math.exp(-t / (diesel ? 0.0036 : 0.0022)) + valve * 0.35);
-        }
-        if (++i === length) i = 0;
+function getWorker() {
+  if (worker !== undefined) return worker;
+  try {
+    worker = new Worker(new URL('./engineWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ key: string; data: BankData }>) => waiting.get(e.data.key)?.(e.data.data);
+    worker.onerror = (e) => {
+      console.warn('Engine sounds are made on the main thread: the worker failed', e.message);
+      worker = null;
+      // whatever was asked of it is made here instead
+      for (const [key, done] of waiting) {
+        const [cylinders, diesel] = [parseInt(key, 10), key.endsWith('d')];
+        done(makeBank(cylinders, diesel));
       }
-    }
-    return normalise(buffer, 0.3);
-  };
-  return { low: exhaust(lowRpm, mech.getChannelData(0)), high: exhaust(highRpm), mech: normalise(mech, diesel ? 0.22 : 0.18, 0.85), lowRpm, highRpm };
+    };
+  } catch {
+    worker = null;
+  }
+  return worker;
 }
 
-const banks = new Map<string, Bank>();
-/** Banks take a few milliseconds each to render, so each kind of engine is made once. */
-export function bank(ctx: BaseAudioContext, cylinders: number, diesel = false) {
-  const key = `${cylinders}${diesel ? 'd' : ''}`;
-  let b = banks.get(key);
-  if (!b) banks.set(key, (b = makeBank(ctx, cylinders, diesel, 0x6d6f746f + cylinders * 7919 + (diesel ? 1 : 0))));
+/** Starts making this kind of engine's sound, if it is not made or on its way; resolves once it is. */
+export function prepareBank(cylinders: number, diesel = false): Promise<BankData> {
+  const key = keyOf(cylinders, diesel);
+  let p = asked.get(key);
+  if (p) return p;
+  p = new Promise<BankData>((resolve) => {
+    const done = (d: BankData) => {
+      waiting.delete(key);
+      ready.set(key, d);
+      resolve(d);
+    };
+    const w = getWorker();
+    if (!w) return done(makeBank(cylinders, diesel));
+    waiting.set(key, done);
+    w.postMessage({ key, cylinders, diesel });
+  });
+  asked.set(key, p);
+  return p;
+}
+
+/** This kind of engine's sound for `ctx`, or null while it is still being made (it is asked for if it was not). */
+export function bank(ctx: BaseAudioContext, cylinders: number, diesel = false): Bank | null {
+  const key = keyOf(cylinders, diesel);
+  let mine = made.get(ctx);
+  if (!mine) made.set(ctx, (mine = new Map()));
+  const have = mine.get(key);
+  if (have) return have;
+  const d = ready.get(key);
+  if (!d) {
+    void prepareBank(cylinders, diesel);
+    return null;
+  }
+  const buffer = (data: Float32Array) => {
+    const b = ctx.createBuffer(1, data.length, RATE);
+    b.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+    return b;
+  };
+  const b: Bank = { low: buffer(d.low), high: buffer(d.high), mech: buffer(d.mech), lowRpm: d.lowRpm, highRpm: d.highRpm };
+  mine.set(key, b);
   return b;
 }
 

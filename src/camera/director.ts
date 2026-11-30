@@ -55,6 +55,8 @@ export class CameraDirector {
   private quake = new THREE.Vector3();
   /** a rifle up and the right button held: in over the shoulder, the lens narrowed */
   aiming = false;
+  /** false while the phone is up: a click on the game then leaves the mouse free */
+  holdMouse = true;
   private aimK = 0;
   /** getting in or out of the car: the camera glides from where it was rather than jumping */
   private glideFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion(), fov: 60 };
@@ -64,12 +66,13 @@ export class CameraDirector {
     this.camera = new THREE.PerspectiveCamera(this.fov, window.innerWidth / window.innerHeight, 0.15, 6000);
     let dragging = false;
     dom.addEventListener('pointerdown', (e) => {
-      if (this.onFoot) {
-        // a click is a punch from here on, not a drag: the mouse is taken until Esc gives it back
+      // On foot a click is a punch, not a drag: the mouse is taken until Esc gives it back.
+      // Not while the phone is up: the mouse is needed for its screen, so the view is dragged round instead.
+      if (this.onFoot && this.holdMouse) {
         void dom.requestPointerLock?.();
         return;
       }
-      if (this.mode === 'cinematic') return;
+      if (this.mode === 'cinematic' && !this.onFoot) return;
       dragging = true;
       dom.setPointerCapture(e.pointerId);
       dom.style.cursor = 'grabbing';

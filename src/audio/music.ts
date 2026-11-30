@@ -47,7 +47,8 @@ export function parseYouTube(text: string): { video?: string; list?: string } | 
 }
 
 let api: Promise<void> | null = null;
-function loadApi() {
+/** Loads the YouTube IFrame Player API once; the phone's YouTube app shares it. */
+export function loadApi() {
   return (api ??= new Promise<void>((resolve, reject) => {
     window.onYouTubeIframeAPIReady = () => resolve();
     const s = document.createElement('script');

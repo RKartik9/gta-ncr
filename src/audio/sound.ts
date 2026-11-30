@@ -1,7 +1,7 @@
 import type { CarSpec } from '../vehicle/cars.ts';
 import { clamp, damp, store, stored } from '../util.ts';
 import type { Thump } from '../character/combat.ts';
-import { EngineVoice, bank } from './engine.ts';
+import { EngineVoice, bank, prepareBank } from './engine.ts';
 
 /** Where each gear tops out, as a share of the car's top speed. */
 const GEARS = [0.17, 0.3, 0.45, 0.61, 0.79, 1];
@@ -87,6 +87,8 @@ export class Sound {
   volume = stored(VOLUME_KEY, 0.8);
 
   constructor() {
+    // the traffic's engines (an auto's single, a car's four, a bus's diesel), made in a worker while the city loads
+    for (const [cyl, diesel] of [[1, false], [4, false], [6, true]] as const) void prepareBank(cyl, diesel);
     const start = () => {
       this.start();
       removeEventListener('keydown', start);
@@ -104,6 +106,7 @@ export class Sound {
     this.cylinders = spec.cylinders ?? 4;
     this.diesel = !!spec.diesel;
     this.redline = this.diesel ? 4600 : 7200;
+    void prepareBank(this.cylinders, this.diesel);
     if (this.ctx) this.startEngine();
   }
 
@@ -143,10 +146,6 @@ export class Sound {
     this.rumble.filter.frequency.value = 220;
     this.noise = noise;
     this.startEngine();
-    // the traffic's engines (an auto's single, a car's four, a bus's diesel), made one at a time in spare moments
-    // now rather than in the middle of a frame the first time one drives up
-    const later = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn) : setTimeout(fn, 50));
-    for (const [cyl, diesel] of [[1, false], [4, false], [6, true]] as const) later(() => bank(ctx, cyl, diesel));
 
     for (const name of FILES) {
       fetch(`${import.meta.env.BASE_URL}sounds/${name}`)
@@ -247,8 +246,15 @@ export class Sound {
   }
 
   private startEngine() {
+    const b = bank(this.ctx!, this.cylinders, this.diesel);
+    if (!b) {
+      // still being made: started as soon as it is, unless the car has been changed meanwhile
+      const [cyl, diesel] = [this.cylinders, this.diesel];
+      void prepareBank(cyl, diesel).then(() => cyl === this.cylinders && diesel === this.diesel && this.startEngine());
+      return;
+    }
     this.engine?.stop();
-    this.engine = new EngineVoice(this.ctx!, bank(this.ctx!, this.cylinders, this.diesel), this.bus);
+    this.engine = new EngineVoice(this.ctx!, b, this.bus);
   }
 
   /** Held horn: the press, then the steady note for as long as the button is down. */
@@ -376,8 +382,10 @@ export class Sound {
       const [cyl, diesel, idle, ratio] = c.kind.startsWith('auto') ? [1, false, 1500, 900] : c.kind.includes('bus') ? [6, true, 620, 160] : [4, false, 780, 500];
       let n = this.npcs.get(c.id);
       if (!n) {
+        const b = bank(ctx, cyl, diesel);
+        if (!b) continue; // heard once its sound is made
         const panner = this.place(c.x, c.z);
-        n = { voice: new EngineVoice(ctx, bank(ctx, cyl, diesel), panner), panner, kind: c.kind, speed: Math.hypot(c.vx, c.vz), effort: 0.2, gear: 0 };
+        n = { voice: new EngineVoice(ctx, b, panner), panner, kind: c.kind, speed: Math.hypot(c.vx, c.vz), effort: 0.2, gear: 0 };
         this.npcs.set(c.id, n);
       }
       const t = ctx.currentTime;
