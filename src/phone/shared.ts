@@ -1,9 +1,7 @@
 /** What the phone needs from the game. */
 export interface PhoneHooks {
-  /** the game's clock, 0..24 */
-  hour(): number;
-  /** the torch: 0 is off, 1 is full */
-  torch(level: number): void;
+  /** the torch: 0 is off, 1 is full. A camera flash is a brief, much wider burst that lights the whole picture. */
+  torch(level: number, flash?: boolean): void;
   /** put the phone away and open the game's map */
   openMap(): void;
   /** a video started on the phone: the menu's background music stops, so the two never play at once */
@@ -75,10 +73,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html 
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Game hour as the phone shows it: 24-hour, like an Indian phone set to it. */
-export function clock(hour: number) {
-  const h = Math.floor(hour) % 24, m = Math.floor((hour % 1) * 60);
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+/** The real time, as the phone shows it: 24-hour, like an Indian phone set to it. */
+export function clock(now = new Date()) {
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
 /** A spring-ish ease for the Web Animations API, close to the one iOS uses for its zooms. */

@@ -22,7 +22,7 @@ export function settingsApp(phone: PhoneShell & { settings: PhoneSettings; saveS
     <div class="st-group">
       <div class="st-row"><span>Model</span><span class="st-val">17 Pro · Delhi Drive</span></div>
       <div class="st-row"><span>Network</span><span class="st-val">5G · NCR</span></div>
-      <div class="st-row"><span>Open the phone</span><span class="st-val">P · Esc to go back</span></div>
+      <div class="st-row"><span>Open the phone</span><span class="st-val">P · arrows · Enter · Esc</span></div>
     </div>`);
   const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector(s) as T;
   const show = () => {

@@ -142,7 +142,7 @@ export function cameraApp(phone: PhoneShell): App {
     if (pending) return;
     q('.cam-shutter i').animate([{ transform: 'scale(0.82)' }, { transform: 'none' }], { duration: 300, easing: SPRING });
     // with the flash, the torch goes up full for the couple of frames it takes the game to draw it lit
-    if (flash) phone.hooks.torch(1);
+    if (flash) phone.hooks.torch(1, true);
     pending = flash ? 4 : 1;
   });
 

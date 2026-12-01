@@ -13,6 +13,10 @@
 #phone *, #phone *::before, #phone *::after { box-sizing: border-box; }
 #phone button { all: unset; box-sizing: border-box; cursor: pointer; }
 #phone :focus-visible { outline: 0.15em solid #0a84ff; outline-offset: 0.12em; }
+/* picked with the keys (.kb, see Phone.key): the home screen's icons ring their tile, list rows light up like a hover */
+#phone.kb .ph-sel { outline: 0.15em solid #0a84ff; outline-offset: 0.12em; }
+#phone.kb .ic.ph-sel { outline: none; }
+#phone.kb .ic.ph-sel .tile { outline: 0.18em solid #fff; outline-offset: 0.18em; transform: scale(1.06); }
 #phone svg { display: block; width: 100%; height: 100%; }
 #phone [hidden] { display: none !important; }
 
@@ -343,7 +347,8 @@
 .yt-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.1em 4em; scrollbar-width: none; }
 .yt-sec { margin: 1em 0.4em 0.5em; font-size: 1.25em; font-weight: 700; }
 #phone .yt-row { display: flex; align-items: center; gap: 1em; width: 100%; padding: 0.5em; border-radius: 1.1em; transition: background 0.2s; }
-#phone .yt-row:hover { background: #1f1f1f; }
+#phone .yt-row:hover, #phone.kb .yt-row.ph-sel { background: #1f1f1f; }
+#phone.kb .yt-row.ph-sel { outline-offset: -0.15em; }
 .yt-row img { flex: none; width: 9.4em; aspect-ratio: 16 / 9; border-radius: 0.8em; object-fit: cover; background: #222; }
 .yt-rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.2em; }
 .yt-rt b { font-size: 1.08em; font-weight: 600; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

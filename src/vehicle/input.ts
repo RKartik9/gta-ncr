@@ -20,6 +20,10 @@ const PAD_BUTTONS: Record<number, string> = {
   13: 'KeyM', // d-pad down: map
   0: 'PadA', // A [cross]: also the handbrake while driving; on the map, set the waypoint
 };
+/** Controller buttons while the phone is out: the d-pad moves, A presses, B goes back. */
+const PAD_PHONE: Record<number, string> = { 12: 'ArrowUp', 13: 'ArrowDown', 14: 'ArrowLeft', 15: 'ArrowRight', 0: 'Enter', 1: 'Escape', 9: 'Escape' };
+/** what still reaches the phone from a text box being typed in: the rest is typing */
+const PAST_TYPING = new Set(['Escape', 'ArrowUp', 'ArrowDown']);
 const HANDBRAKE = 0; // A [cross], held
 const RT = 7, LT = 6;
 const DEAD = 0.12;
@@ -35,6 +39,8 @@ export class Keyboard {
   private padWas: boolean[] = [];
   private pad = { throttle: 0, steer: 0, handbrake: false };
   private rtWas = false;
+  /** while set (the phone is out), every key and button goes here instead of to the game */
+  private captured: ((code: string) => void) | null = null;
   /** right stick, -1..1, for looking round */
   look = { x: 0, y: 0 };
   /** left stick and triggers as they are, for the map */
@@ -45,6 +51,13 @@ export class Keyboard {
   constructor() {
     window.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.captured) {
+        if (e.target instanceof HTMLInputElement && e.target.type === 'text' && !PAST_TYPING.has(e.code)) return;
+        e.preventDefault();
+        // held arrows step on through a list, as a held key does anywhere
+        if (!e.repeat || e.code.startsWith('Arrow')) this.captured(e.code);
+        return;
+      }
       // typing in a menu box (the music link) is not driving; Esc still closes the menu
       if (e.target instanceof HTMLInputElement && e.target.type === 'text' && e.code !== 'Escape') return;
       if (DRIVE_KEYS.has(e.code) || this.handlers.has(e.code)) e.preventDefault();
@@ -77,6 +90,12 @@ export class Keyboard {
 
   on(code: string, handler: () => void) {
     this.handlers.set(code, handler);
+  }
+
+  /** Hands every key to `fn` (null gives them back to the game). Whatever was held lets go, so the car does not drive on. */
+  capture(fn: ((code: string) => void) | null) {
+    this.captured = fn;
+    this.down.clear();
   }
 
   /** Key held right now, or the controller button mapped to it. */
@@ -129,6 +148,16 @@ export class Keyboard {
       return;
     }
     const b = (i: number) => gp.buttons[i];
+    if (this.captured) {
+      gp.buttons.forEach((btn, i) => {
+        if (btn.pressed && !this.padWas[i] && PAD_PHONE[i]) this.captured?.(PAD_PHONE[i]);
+        this.padWas[i] = btn.pressed;
+      });
+      this.pad = { throttle: 0, steer: 0, handbrake: false };
+      this.raw = { x: 0, y: 0, rt: 0, lt: 0 };
+      this.look = { x: 0, y: 0 };
+      return;
+    }
     gp.buttons.forEach((btn, i) => {
       if (btn.pressed && !this.padWas[i] && PAD_BUTTONS[i]) this.handlers.get(PAD_BUTTONS[i])?.();
       this.padWas[i] = btn.pressed;

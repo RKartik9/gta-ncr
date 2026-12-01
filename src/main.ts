@@ -325,11 +325,13 @@ async function boot() {
   // scene now and left at nothing: a light added later would have every material's shader built again.
   const torch = new THREE.SpotLight(0xfff2dc, 0, 45, 0.5, 0.6, 1.4);
   scene.add(torch, torch.target);
-  let torchLevel = 0;
+  let torchLevel = 0, torchFlash = false;
   const torchDir = new THREE.Vector3();
   const phone = new Phone(document.getElementById('phone')!, {
-    hour: () => daynight.hour,
-    torch: (level) => (torchLevel = level),
+    torch: (level, flash = false) => {
+      torchLevel = level;
+      torchFlash = flash;
+    },
     openMap: () => {
       phone.toggle(false);
       toggleMap(true);
@@ -345,6 +347,8 @@ async function boot() {
   });
   // the mouse is wanted for the phone's screen: on foot it is let go, and a click on the game no longer takes it back
   phone.onToggle = (open) => {
+    // out, the phone takes every key, as in GTA: the car and the fists wait until it is put away
+    keys.capture(open ? (code) => phone.key(code) : null);
     director.holdMouse = !open;
     if (open && document.pointerLockElement) document.exitPointerLock();
   };
@@ -363,8 +367,7 @@ async function boot() {
     daynight.running = !daynight.running;
     hud.say(daynight.running ? 'Time running' : 'Time paused');
   });
-  // Esc on the phone works like its home bar: back out of the app, then put the phone away
-  keys.on('Escape', () => (bigmap.open ? toggleMap(false) : phone.isOpen && !hud.menuOpen ? phone.back() : hud.toggleMenu()));
+  keys.on('Escape', () => (bigmap.open ? toggleMap(false) : hud.toggleMenu()));
   keys.onPadChange = (name) => {
     console.info(name ? `[controller] connected: ${name}` : '[controller] disconnected');
     hud.say(name ? `Controller connected: ${name}` : 'Controller disconnected');
@@ -566,28 +569,6 @@ async function boot() {
     carLamps.set(false, false);
   }
 
-  // Everyone who can turn up on foot, the crowd's every frame of walking, every kind of traffic, the rifles and
-  // the blood: their shaders built now, behind the loading screen, and each drawn for real for two frames (a
-  // thousandth of its size in front of the camera) so its shadow's are too. Built when first seen instead, each
-  // froze the picture for a moment: the first time the player got out, the first fight, the first crowd.
-  setLoading('Getting the people ready…', false, 0.98);
-  await Promise.all([combat.ready, pedestrians.loaded]).catch((err) => console.warn('Not all the people loaded', err));
-  {
-    const ahead = new THREE.Vector3();
-    camera.getWorldDirection(ahead);
-    combat.warm.position.copy(camera.position).addScaledVector(ahead, 5);
-    combat.warm.scale.setScalar(0.001);
-    scene.add(combat.warm);
-    combat.armoury.warm(combat.warm.position);
-    await compile(scene).catch((err) => console.warn('Shaders not readied', err));
-    for (let i = 0; i < 2; i++) {
-      pipeline.render();
-      await new Promise(requestAnimationFrame);
-    }
-    scene.remove(combat.warm);
-    combat.armoury.warm(null);
-  }
-
   renderer.setAnimationLoop((now: number) => {
     const began = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -744,7 +725,11 @@ async function boot() {
     }
 
     // the torch shines from the player's chest on foot, from the camera at the wheel, the way the camera looks
-    torch.intensity = torchLevel * 320;
+    // a camera flash lights the whole picture, far and bright enough to show by day; the torch is a narrow beam
+    torch.intensity = torchLevel * (torchFlash ? 2400 : 320);
+    torch.angle = torchFlash ? 1.2 : 0.5;
+    torch.penumbra = torchFlash ? 1 : 0.6;
+    torch.distance = torchFlash ? 90 : 45;
     if (torchLevel > 0) {
       camera.getWorldDirection(torchDir);
       if (foot) torch.position.set(here.x, here.y + 1.35, here.z).addScaledVector(torchDir, 0.35);

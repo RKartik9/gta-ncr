@@ -20,6 +20,12 @@ const RELOCK_MS = 60_000;
 
 const BARS = '<i></i><i></i><i></i><i></i>';
 
+/** the phone's keys that move about the screen, and which way */
+const NAV: Record<string, readonly [number, number]> = {
+  ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+  KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
+};
+
 /**
  * The phone the player pulls out with P: a 17 Pro-shaped handset drawn in HTML, with a lock screen, a home
  * screen, a Dynamic Island, a Control Centre and its apps. The game runs on behind it; it is only ever hidden
@@ -138,6 +144,9 @@ export class Phone implements PhoneShell {
     });
     document.body.append(this.chip);
 
+    root.addEventListener('pointerdown', () => root.classList.remove('kb'));
+    // what has focus is marked by hand: :focus alone does not show while the window itself is not focused
+    root.addEventListener('focusin', (e) => this.mark(e.target as HTMLElement));
     this.islandEl.addEventListener('click', () => this.media && !this.toasting && this.openApp('youtube'));
     this.tick();
     setInterval(() => this.tick(), 1000);
@@ -200,6 +209,85 @@ export class Phone implements PhoneShell {
 
   close() {
     this.toggle(false);
+  }
+
+  // --- keys: while the phone is out the game hands it every one (see Keyboard.capture) -------------------------------
+
+  /**
+   * As in GTA: the arrows (or W A S D) move between whatever can be pressed on the screen, Enter or Space presses
+   * it, Backspace or Esc goes back, P puts the phone away. The mouse still works as well.
+   */
+  key(code: string) {
+    const dir = NAV[code];
+    const at = document.activeElement as HTMLElement | null;
+    const layer = this.layer();
+    const press = code === 'Enter' || code === 'NumpadEnter' || code === 'Space';
+    // the keys' ring shows until the mouse is used on the phone again
+    this.root.classList.add('kb');
+    if (code === 'KeyP') return this.toggle(false);
+    if (code === 'Escape' || code === 'Backspace') this.back();
+    // the lock screen: up (a swipe) or Enter opens it, unless Enter is on one of its buttons
+    else if (this.locked && !this.ccOpen && (dir?.[1] === -1 || (press && !layer.contains(at)))) this.unlock();
+    else if (dir) return this.move(dir);
+    else if (press && at && layer.contains(at)) at.click();
+    else if (press) return this.move(NAV.ArrowDown);
+    else return;
+    // what was pressed may have opened an app or gone back: something on the new screen is picked, to go on from
+    requestAnimationFrame(() => {
+      if (this.isOpen && !this.locked && !this.layer().contains(document.activeElement)) this.move(NAV.ArrowDown);
+    });
+  }
+
+  /** what the keys move about on: the topmost thing showing */
+  private layer() {
+    if (this.ccOpen) return this.ccEl;
+    if (this.locked) return this.lockEl;
+    if (this.current) return this.windows.get(this.current.id)!;
+    return this.homeEl;
+  }
+
+  /** To the nearest thing that can be pressed that way: nearest along it, and much less across it. */
+  private move([dx, dy]: readonly [number, number]) {
+    const items = [...this.layer().querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href]')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    });
+    const at = document.activeElement as HTMLElement;
+    if (!items.length) return;
+    // from nowhere: the first thing, but not a text box, which would take the keys for typing
+    if (!items.includes(at)) return this.focus(items.find((el) => el.tagName !== 'INPUT') ?? items[0]);
+    const a = at.getBoundingClientRect();
+    let best: HTMLElement | null = null, score = Infinity;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2 - (a.left + a.width / 2), y = r.top + r.height / 2 - (a.top + a.height / 2);
+      const along = x * dx + y * dy, across = Math.abs(x * dy - y * dx);
+      if (el === at || along < 2) continue;
+      if (along + across * 2 < score) [best, score] = [el, along + across * 2];
+    }
+    if (best) this.focus(best);
+  }
+
+  private mark(el: HTMLElement) {
+    this.root.querySelector('.ph-sel')?.classList.remove('ph-sel');
+    el.classList.add('ph-sel');
+  }
+
+  /** Focused without the browser scrolling the phone's clipped screen about; a list it sits in is scrolled to show it. */
+  private focus(el: HTMLElement) {
+    el.focus({ preventScroll: true });
+    this.mark(el);
+    for (let p = el.parentElement; p && p !== this.screen; p = p.parentElement) {
+      const css = getComputedStyle(p), r = el.getBoundingClientRect(), b = p.getBoundingClientRect();
+      if (p.scrollHeight > p.clientHeight + 1 && /auto|scroll/.test(css.overflowY)) {
+        if (r.top < b.top) p.scrollTop -= b.top - r.top + 12;
+        else if (r.bottom > b.bottom) p.scrollTop += r.bottom - b.bottom + 12;
+      }
+      if (p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(css.overflowX)) {
+        if (r.left < b.left) p.scrollLeft -= b.left - r.left + 12;
+        else if (r.right > b.right) p.scrollLeft += r.right - b.right + 12;
+      }
+    }
   }
 
   /** Called right after the game draws each frame: the camera's viewfinder reads it then. */
@@ -269,10 +357,10 @@ export class Phone implements PhoneShell {
     this.dim.style.opacity = String((1 - this.settings.bright) * 0.72);
   }
 
-  /** The clocks: the status bar, the lock screen and the widget all run on the game's time. */
+  /** The clocks: the status bar, the lock screen and the widget all show the real time, as a phone does. */
   private tick() {
     if (!this.isOpen && this.closedAt) return;
-    const t = clock(this.hooks.hour());
+    const t = clock();
     this.root.querySelector('.ph-time')!.textContent = t;
     this.lockEl.querySelector('.lk-time')!.textContent = t;
     this.homeEl.querySelector('.wg-time')!.textContent = t;
