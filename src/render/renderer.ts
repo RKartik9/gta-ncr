@@ -23,7 +23,26 @@ export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality
   // Forward+ on WebGPU: plain point lights (headlight pools, far lamps) cost only where they reach, so there can be
   // dozens. Spots and the sun are lit as before. WebGL has no compute for it.
   if (!forceWebGL && backendName(renderer) === 'WebGPU') renderer.lighting = new FixedClusteredLighting(256, 32, 24, 32);
+  compileInBackground(renderer);
   return renderer;
+}
+
+/**
+ * The first time anything is drawn in a new way (a cell's walls, a car, a figure, any of them in the shadow pass)
+ * the graphics driver compiles a pipeline for it, and three.js waits for that on the spot: the whole game froze for
+ * a second or more each time, far longer on Windows, where every shader is compiled again for Direct3D. Here every
+ * draw asks for its pipeline the way `compileAsync` does: the driver compiles it in the background and three.js
+ * leaves that one object out of the picture until it is ready, a frame or two later.
+ * ponytail: reaches into three.js internals (`_pipelines`, r186); recheck on a three.js upgrade.
+ */
+function compileInBackground(renderer: THREE.WebGPURenderer) {
+  const pipelines = (renderer as unknown as { _pipelines: { getForRender(o: unknown, promises: Promise<void>[] | null): unknown; updateForRender(o: unknown): void } })._pipelines;
+  // three.js only needs somewhere to put the promises; nobody waits on them
+  const ignored: Promise<void>[] = [];
+  pipelines.updateForRender = (renderObject) => {
+    pipelines.getForRender(renderObject, ignored);
+    ignored.length = 0;
+  };
 }
 
 /**
@@ -166,7 +185,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const glow = quality.bloom ? bloom(colour, 0.07, 0.4, 2.2) : null;
   const lit = glow ? colour.add(glow) : colour;
   // Tone map and encode first, then grade on what the eye sees (after mrdoob's slop-newyork, MIT).
-  const look = { contrast: uniform(0.3), saturation: uniform(1.06), warmth: uniform(1) };
+  const look = { contrast: uniform(0.22), saturation: uniform(1.08), warmth: uniform(1) };
   const graded = grade(renderOutput(lit), look);
   // No MSAA on low: FXAA smooths the edges for almost nothing.
   pipeline.outputNode = quality.msaa ? graded : fxaa(graded);
@@ -211,7 +230,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
     /** night: 0 by day, 1 at night. Lamps and windows bloom at night without blowing out the daytime sun on glass. */
     setNight(night: number) {
       // nights a touch flatter and cooler, so lamps carry the colour rather than the grade
-      look.contrast.value = 0.3 - 0.1 * night;
+      look.contrast.value = 0.22 - 0.02 * night;
       look.warmth.value = 1 - night;
       if (!glow) return;
       glow.threshold.value = 2.2 - 1.4 * night;
@@ -227,7 +246,8 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
 function grade(input: ReturnType<typeof renderOutput>, look: { contrast: UniformNumber; saturation: UniformNumber; warmth: UniformNumber }) {
   const c = input.rgb;
   const l = luminance(c);
-  const cool = vec3(0.985, 1, 1.02), warm = vec3(1.035, 1.005, 0.965);
+  // by day only a breath of warmth in the highlights: the sun is already warm, and more turned noon into evening
+  const cool = vec3(0.985, 1, 1.02), warm = vec3(1.02, 1.003, 0.98);
   const split = mix(cool, mix(vec3(1), warm, look.warmth), smoothstep(0.2, 0.8, l));
   let o = c.mul(split).clamp(0, 1);
   o = mix(o, smoothstep(0, 1, o), look.contrast);
