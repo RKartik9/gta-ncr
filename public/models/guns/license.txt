@@ -1,0 +1,9 @@
+The rifles. From Sketchfab, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
+
+m416.glb  "HK 416 A7 (free download)" by r4m
+          https://sketchfab.com/3d-models/a16768f0ffa24737a4fe324a411cfbd9
+          Changed: textures as WebP; the loose magazine, rounds and plate beside it removed; the seated magazine
+          made a node of its own.
+akm.glb   "AKM | Free Lowpoly" by dan741vlasov
+          https://sketchfab.com/3d-models/409c8845a8034f92b860fdff752dc2dc
+          Changed: textures as WebP.
