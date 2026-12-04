@@ -80,6 +80,24 @@ export class Streamer {
     return Math.hypot(Math.max(r.minX - x, 0, x - r.maxX), Math.max(r.minZ - z, 0, z - r.maxZ));
   }
 
+  /**
+   * Builds the shaders of every chunk of a cell, not only those near the car: the rest are out of the cell's group
+   * until `cull` puts them in, and were built in the frame each came into view. They are in it only while
+   * `prepare` gathers them, which it does before its first await.
+   */
+  ready(chunks: Chunks) {
+    const out = chunks.list.flatMap((c) => [c.far, c.near]).filter((g) => !g.parent);
+    for (const g of out) chunks.group.add(g);
+    const done = this.prepare(chunks.group);
+    for (const g of out) chunks.group.remove(g);
+    return done;
+  }
+
+  /** The cells streamed in before `prepare` was set, readied now. */
+  readyAll() {
+    return Promise.all([...this.cells.values()].map((c) => this.ready(c.chunks)));
+  }
+
   /** Starts loading what is near (x, z) and drops what is far. Returns when everything near is in. */
   update(x: number, z: number) {
     for (const [key, cell] of this.cells) {
@@ -130,7 +148,7 @@ export class Streamer {
       physics.push(addProps(this.world, [], [loose]));
     }
     chunks.freeze();
-    await this.prepare(chunks.group).catch((err) => console.warn(`map cell ${key}: shaders not readied`, err));
+    await this.ready(chunks).catch((err) => console.warn(`map cell ${key}: shaders not readied`, err));
     await budget.wait();
     const cell: Cell = { key, tile, chunks, physics, lampHeads: props.lampHeads };
     this.pending.delete(key);

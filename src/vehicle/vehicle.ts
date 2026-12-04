@@ -60,6 +60,11 @@ const DRIFT_HOLD = 1.6;
 /** rad/s a donut turns at, and the most the car is let turn in any power slide. */
 const DRIFT_TURN = 2.8, DRIFT_TURN_MAX = 3.5;
 
+/** A bike's most lean, radians (about 39 degrees, 0.8 g of turn): a little inside where the tyres let go, so it carves rather than slides. */
+const BIKE_LEAN = 0.68;
+/** rad/s a rider can tip a bike in or pick it up: from upright to full lean in about a third of a second. */
+const BIKE_ROLL = 2.2;
+
 /** Grip against slip, both as a share of their peak: rises to 1 at 1, then eases down to SLIDE. */
 const tyreCurve = (s: number) => (s < 1 ? s * (2 - s) : SLIDE + (1 - SLIDE) / (1 + ((s - 1) / 2) ** 2));
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -111,11 +116,16 @@ export class Vehicle {
   private brake = 0;
   private reverse = false;
   private world: RAPIER.World;
+  /** a bike: it is steered by leaning it over, not by turning the bars */
+  private readonly bike: boolean;
+  /** how far the rider has the bike leant over, radians, positive into a turn to the left */
+  private bikeLean = 0;
 
   /** `ground` is the height of the road under (x, z): above 0 on a flyover or the Sea Link. */
   constructor(world: RAPIER.World, spec: CarSpec, x: number, z: number, heading: number, ground = 0) {
     this.world = world;
     this.spec = spec;
+    this.bike = !!spec.imported?.bike;
     // The tyres and the air do the slowing down; damping here is only to settle a car tumbling through the air.
     const desc = RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setAngularDamping(0.12).setLinearDamping(0).setCcdEnabled(true);
     this.body = world.createRigidBody(desc);
@@ -184,7 +194,7 @@ export class Vehicle {
     this.body.setRotation({ x: 0, y: Math.sin(heading / 2), z: 0, w: Math.cos(heading / 2) }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    this.steer = this.gas = this.brake = this.skid = this.drift = this.wheelSpeed = this.cut = this.driftHold = this.recover = 0;
+    this.steer = this.gas = this.brake = this.skid = this.drift = this.wheelSpeed = this.cut = this.driftHold = this.recover = this.bikeLean = 0;
     this.loose = false;
     this.slip.fill(0);
     this.wheelSlide.fill(0);
@@ -257,7 +267,17 @@ export class Vehicle {
     const target = clamp(input.steer * lock + this.drift * (0.8 - 0.4 * hold * (1 - fast)) * sliding, -c.maxSteer, c.maxSteer);
     // and it goes on more gently, but comes back to catch a slide as fast as ever
     const rate = (input.steer === 0 || sliding > 0 || hold > 0 ? 4 : 4.2 / (1 + Math.abs(v) / 40)) * dt;
-    this.steer += clamp(target - this.steer, -rate, rate);
+    // A bike turns because it leans: the rider tips it over, as fast as a body can, and the bars then sit at just
+    // the angle that holds that lean at this speed (the turn that balances it, g tan(lean) / v, over the wheelbase).
+    // So the turn comes on and goes off with the lean, it never asks the tyres for more than they hold, and at
+    // speed the bars hardly move. Walking pace, reversing, a handbrake turn or a power slide steer as a car does.
+    if (this.bike) {
+      this.bikeLean = approach(this.bikeLean, input.steer * BIKE_LEAN, BIKE_ROLL * dt);
+      if (v > 2 && hold < 0.01 && !this.loose) {
+        const wheelbase = c.axleFront - c.axleRear;
+        this.steer = clamp(Math.atan((wheelbase * G * Math.tan(this.bikeLean)) / (v * v)), -c.maxSteer, c.maxSteer);
+      } else this.steer += clamp(target - this.steer, -rate, rate);
+    } else this.steer += clamp(target - this.steer, -rate, rate);
 
     for (let n = 0; n < 4; n++) ctl.setWheelSteering(n, n < 2 ? this.steer : 0);
     ctl.updateVehicle(dt);
@@ -304,7 +324,10 @@ export class Vehicle {
     const rearTread = ((this.spin[2] + this.spin[3]) / 2) * c.wheelRadius;
     const engine = (this.reverse ? c.reverseForce : c.engineForce) * (1 - (tread / top) ** 2) + c.drag * tread * tread;
     const wheelspin = Math.max(engine, DRIFT_SPIN * c.gripRear * (load[2] + load[3]) * (1 - (tread / top) ** 2)) * clamp((Math.abs(v) + overspeed - rearTread) / 3, 0, 1);
-    const push = tread < top ? feather * (1 - this.cut) * this.gas * (engine + (wheelspin - engine) * hold) : 0;
+    // a rider rolls the throttle off as the bike goes over: at full lean the tyre's grip is all turning, and power
+    // on top of it stepped the rear out
+    const rolled = this.bike && hold < 0.01 ? 1 - 0.75 * Math.min(1, Math.abs(this.bikeLean) / BIKE_LEAN) ** 2 : 1;
+    const push = tread < top ? rolled * feather * (1 - this.cut) * this.gas * (engine + (wheelspin - engine) * hold) : 0;
 
     // Differentials. Left to itself a driven wheel with no weight on it (the inside one in a hard corner) just
     // spins up and wastes the engine; a limited-slip differential drags it back towards its partner's speed,

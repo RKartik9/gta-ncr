@@ -1,3 +1,5 @@
-Casual Man -RIGGED- by NABEEL619
-https://sketchfab.com/3d-models/casual-man-rigged-304bad7d4e9b4addacb68c83e1a322cb
-CC BY 4.0
+634230042 Ready Player Me by 634230042
+https://sketchfab.com/3d-models/634230042-ready-player-me-87603950a0c841118c7064434caea9ad
+CC BY 4.0 (the joggers are recoloured as jeans in src/vehicle/rider.ts)
+
+face.glb: the player's own FaceBuilder head

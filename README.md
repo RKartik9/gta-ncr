@@ -116,8 +116,9 @@ tools/dev/           small self-checks (node tools/dev/<name>.ts)
 - **Mahindra Thar** model "THAR 4X4" by [MB_Mahesh](https://sketchfab.com/MB_Mahesh), CC BY 4.0.
 - **Hyundai Creta** model "2020 Hyundai ix25 - 2022 Hyundai Creta" by [Ddiaz Design](https://sketchfab.com/ddiaz-design), CC BY-NC 4.0 (non-commercial use only).
 - **KTM 390 Duke** model "Duke 390" by [574lhyglh](https://sketchfab.com/574lhyglh), CC BY 4.0, thinned from 980,000 triangles to 150,000.
-- **Driver** "Casual Man -RIGGED-" by [NABEEL619](https://sketchfab.com/NABEEL619), CC BY 4.0, posed in code.
+- **Driver** "634230042 Ready Player Me" by [634230042](https://sketchfab.com/634230042) ([model](https://sketchfab.com/3d-models/634230042-ready-player-me-87603950a0c841118c7064434caea9ad)), CC BY 4.0, posed in code; its joggers recoloured as jeans.
 - **People on the pavements**, all CC BY 4.0, walked in code: "Arab Man -RIGGED-" by [NABEEL619](https://sketchfab.com/NABEEL619), "Guy ReadyPlayerMe Avatar" by [4licia](https://sketchfab.com/4licia), "avatar-full-body-female-ready-player-me" by [yhomi](https://sketchfab.com/yhomi), "Girl Avatar - Ready Player Me" by [Hellencam](https://sketchfab.com/Hellencam) and "Office lady Character" by [adabhade17](https://sketchfab.com/adabhade17) (links in `public/models/people/license.txt`).
+- **Home textures** (`public/models/home`): white plaster, Japanese cedar planks, marble, stone tile wall, granite tile, blue pool tiles and leafy grass from [Poly Haven](https://polyhaven.com), CC0, at 1k and recompressed.
 - **Engine sound** "Car Engine Loop" by qubodup ([OpenGameArt](https://opengameart.org/content/car-engine-loop-96khz-4s)), CC BY 3.0.
 - **Tyre, horn and crash sounds** from [freesound.org](https://freesound.org) (CC0) by audible-edge, keweldog, qubodup, squareal and magnuswaker. See [`public/sounds/CREDITS.txt`](public/sounds/CREDITS.txt).
 

@@ -1,4 +1,5 @@
 import { REGION } from '../world/landmarks.ts';
+import { HOME } from '../world/home.ts';
 import { CAMERA_LABELS, CAMERA_MODES, type CameraMode } from '../camera/director.ts';
 import type { Tile } from '../world/tile.ts';
 
@@ -90,6 +91,30 @@ export function drawCarMarker(g: CanvasRenderingContext2D, turn: number, size = 
   g.fillStyle = '#0d2a44';
   g.fillRect(-5, -7, 10, 4);
   g.fillRect(-5, 5, 10, 3);
+  g.restore();
+}
+
+/** The player's house, as a marker: a gold house centred on the current origin. */
+export function drawHomeMarker(g: CanvasRenderingContext2D, size = 1) {
+  g.save();
+  g.scale(size, size);
+  g.beginPath();
+  g.moveTo(0, -12);
+  g.lineTo(11, -2);
+  g.lineTo(8, -2);
+  g.lineTo(8, 10);
+  g.lineTo(-8, 10);
+  g.lineTo(-8, -2);
+  g.lineTo(-11, -2);
+  g.closePath();
+  g.fillStyle = '#e8b54a';
+  g.strokeStyle = '#fff';
+  g.lineWidth = 2.5;
+  g.lineJoin = 'round';
+  g.stroke();
+  g.fill();
+  g.fillStyle = '#5a3d12';
+  g.fillRect(-2.5, 3, 5, 7);
   g.restore();
 }
 
@@ -321,16 +346,23 @@ export class Hud {
       g.lineWidth = 6 * MAP_SCALE;
       g.stroke();
     }
-    if (waypoint) {
-      // the marker sits on the rim, pointing the way, when the waypoint is off the minimap
-      const a = heading - Math.PI, dx = (waypoint[0] - x) * scale, dz = (waypoint[1] - z) * scale;
+    // a marker for a place off the minimap sits on its rim, the way to it
+    const place = (wx: number, wz: number, inset: number) => {
+      const a = heading - Math.PI, dx = (wx - x) * scale, dz = (wz - z) * scale;
       let px = size / 2 + dx * Math.cos(a) - dz * Math.sin(a), pz = size * 0.6 + dx * Math.sin(a) + dz * Math.cos(a);
-      const ox = px - size / 2, oz = pz - size / 2, r = Math.hypot(ox, oz), rim = size / 2 - 16;
+      const ox = px - size / 2, oz = pz - size / 2, r = Math.hypot(ox, oz), rim = size / 2 - inset;
       if (r > rim) {
         px = size / 2 + (ox / r) * rim;
         pz = size / 2 + (oz / r) * rim;
       }
       g.setTransform(1, 0, 0, 1, px, pz);
+    };
+    if (HOME) {
+      place(HOME.x, HOME.z, 18);
+      drawHomeMarker(g, 0.9);
+    }
+    if (waypoint) {
+      place(waypoint[0], waypoint[1], 16);
       g.beginPath();
       g.moveTo(0, -12);
       g.lineTo(10, 0);
@@ -344,15 +376,7 @@ export class Hud {
       g.fill();
     }
     if (car) {
-      // the car left behind: on the rim, pointing the way, when it is off the minimap
-      const a = heading - Math.PI, dx = (car.x - x) * scale, dz = (car.z - z) * scale;
-      let px = size / 2 + dx * Math.cos(a) - dz * Math.sin(a), pz = size * 0.6 + dx * Math.sin(a) + dz * Math.cos(a);
-      const ox = px - size / 2, oz = pz - size / 2, r = Math.hypot(ox, oz), rim = size / 2 - 18;
-      if (r > rim) {
-        px = size / 2 + (ox / r) * rim;
-        pz = size / 2 + (oz / r) * rim;
-      }
-      g.setTransform(1, 0, 0, 1, px, pz);
+      place(car.x, car.z, 18); // the car left behind
       drawCarMarker(g, heading - car.heading, 1.1);
     }
     g.setTransform(1, 0, 0, 1, size / 2, size * 0.6);

@@ -1,6 +1,7 @@
 import type { Grid, Tile } from '../world/tile.ts';
 import { NEIGHBOURHOODS } from '../world/landmarks.ts';
-import { ROUTE_COLOUR, drawCarMarker, drawTiles } from './hud.ts';
+import { HOME } from '../world/home.ts';
+import { ROUTE_COLOUR, drawCarMarker, drawHomeMarker, drawTiles } from './hud.ts';
 
 /** Pixels per metre of the pre-drawn whole-city image; zooming in past it just enlarges. */
 const BAKED = 0.6;
@@ -29,7 +30,7 @@ export class BigMap {
     this.ctx = canvas.getContext('2d')!;
 
     const list = document.getElementById('bigmap-places')!;
-    for (const [name, x, z] of NEIGHBOURHOODS) {
+    for (const [name, x, z] of HOME ? [['Home', HOME.x, HOME.z] as const, ...NEIGHBOURHOODS] : NEIGHBOURHOODS) {
       const b = document.createElement('button');
       b.textContent = name;
       b.addEventListener('click', () => {
@@ -175,6 +176,17 @@ export class BigMap {
       g.lineWidth = 2.5;
       g.stroke();
       g.fill();
+    }
+
+    if (HOME) {
+      g.save();
+      g.translate(sx(HOME.x), sy(HOME.z));
+      drawHomeMarker(g, 1.3);
+      g.fillStyle = '#fff';
+      g.font = '600 12px -apple-system, "Segoe UI", sans-serif';
+      g.textAlign = 'center';
+      g.fillText('Home', 0, -22);
+      g.restore();
     }
 
     if (parked) {

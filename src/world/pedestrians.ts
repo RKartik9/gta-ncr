@@ -14,9 +14,12 @@ const STRIDE = 1.5;
 /** walkers further than this from the player are not drawn (they are small, and each one is a whole figure) */
 const DRAWN = 90;
 const BUCKET = 100;
-/** the people, under public/models (credits in people/license.txt), and how tall each stands */
+/**
+ * The people, under public/models (credits in people/license.txt), and how tall each stands. Not the player's own
+ * figure (rider/model.glb): it wears the player's face, and the street was full of him.
+ */
 export const FIGURES: [string, number][] = [
-  ['rider/model.glb', 1.75], ['people/man_arab.glb', 1.76], ['people/man_guy.glb', 1.72],
+  ['people/man_arab.glb', 1.76], ['people/man_guy.glb', 1.72],
   ['people/woman_casual.glb', 1.63], ['people/woman_girl.glb', 1.6], ['people/woman_office.glb', 1.66],
 ];
 

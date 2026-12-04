@@ -191,6 +191,20 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   pipeline.outputNode = quality.msaa ? graded : fxaa(graded);
   pipeline.outputColorTransform = false;
   const passes = [scenePass, ...(prePassOf.pass ? [prePassOf.pass] : [])];
+  // three.js keys every shader by the render context it is drawn in, and a context by how deeply the render call is
+  // nested: a pass draws inside the pipeline's render (two deep), compileAsync at the top. So nothing compile() built
+  // was ever used, and each new street, landmark and figure was built again in the frame it first showed. Here each
+  // render target remembers the depth it is really drawn at, and compiling for it asks for that context.
+  // ponytail: reaches into three.js internals (`_renderContexts`, r186); recheck on a three.js upgrade.
+  const contexts = (renderer as unknown as { _renderContexts: { get(target: object | null, mrt: unknown, depth?: number): unknown } })._renderContexts;
+  const contextOf = contexts.get.bind(contexts);
+  const depthOf = new WeakMap<object, number>();
+  let compiling = false;
+  contexts.get = (target, mrt, depth = 0) => {
+    if (target && compiling) depth = depthOf.get(target) ?? depth;
+    else if (target && depth >= 0) depthOf.set(target, depth);
+    return contextOf(target, mrt, depth);
+  };
   return {
     pipeline,
     /**
@@ -203,12 +217,15 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
     async compile(object: THREE.Object3D) {
       const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
       object.traverse((o) => {
-        if (!o.visible) hidden.push(o);
+        // a mesh with nothing in it yet (the route line before there is a route) has no shader to build
+        const geometry = (o as THREE.Mesh).geometry;
+        if (!o.visible && (!geometry || geometry.attributes.position)) hidden.push(o);
         if (o.frustumCulled) culled.push(o);
       });
       for (const o of hidden) o.visible = true;
       for (const o of culled) o.frustumCulled = false;
       const target = renderer.getRenderTarget(), mrt = renderer.getMRT(), within = renderer.contextNode, waits: Promise<void>[] = [];
+      compiling = true;
       try {
         for (const p of passes) {
           renderer.setRenderTarget(p.renderTarget);
@@ -219,6 +236,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
           waits.push(renderer.compileAsync(object, camera, scene));
         }
       } finally {
+        compiling = false;
         renderer.setRenderTarget(target);
         renderer.setMRT(mrt);
         renderer.contextNode = within;

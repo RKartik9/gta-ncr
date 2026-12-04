@@ -39,9 +39,121 @@ export const loadFigure = (file = 'rider/model.glb') => {
     });
     if (!bones.has('Hips') || !bones.has('LeftUpLeg')) throw new Error(`${file} has no skeleton this knows`);
     return { root: gltf.scene, bones, rest };
-  })));
+  }).then(async (figure) => (file === 'rider/model.glb' ? await ownFace(figure) : figure))));
   return figure;
 };
+
+/**
+ * The player's own face: a FaceBuilder head (rider/face.glb, unrigged, head and neck) put on the Head bone in place
+ * of the figure's own head, hair, eyes, teeth and glasses. It is sized to the width of the head it replaces and set
+ * with its crown where that one's was, so whatever poses the figure takes, the head goes with them.
+ */
+async function ownFace(figure: Figure): Promise<Figure> {
+  const head = figure.bones.get('Head');
+  if (!head) return figure;
+  let face: THREE.Object3D;
+  try {
+    face = (await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/rider/face.glb`)).scene;
+  } catch (err) {
+    console.warn('No face for the player, keeping the model\'s own', err);
+    return figure;
+  }
+  const { root } = figure;
+  root.updateWorldMatrix(true, true);
+  const old = new THREE.Box3(), p = new THREE.Vector3();
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !/Wolf3D_(Skin|Hair|Eye|Teeth|Glasses)/.test(mesh.material.name)) return;
+    mesh.visible = false;
+    if (!mesh.isSkinnedMesh || !/Skin/.test(mesh.material.name)) return;
+    const pos = mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i += 3) old.expandByPoint(mesh.applyBoneTransform(i, p.fromBufferAttribute(pos, i)).applyMatrix4(mesh.matrixWorld));
+  });
+  if (old.isEmpty()) return figure;
+  const box = new THREE.Box3().setFromObject(face), size = box.getSize(new THREE.Vector3()), want = old.getSize(new THREE.Vector3());
+  const k = want.x / size.x;
+  face.scale.setScalar(k);
+  // crown to crown, and centred over the old head front to back and side to side
+  face.position.set((old.min.x + old.max.x) / 2 - ((box.min.x + box.max.x) / 2) * k, old.max.y - box.max.y * k, (old.min.z + old.max.z) / 2 - ((box.min.z + box.max.z) / 2) * k);
+  face.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = mesh.receiveShadow = true;
+    // The scan's neck runs down inside the collar, and its lower edge stuck out through the back of the shirt like
+    // a tear: the bottom fifth of it is drawn in towards the middle of the neck, the further down the more.
+    const pos = mesh.geometry.attributes.position;
+    let lo = Infinity, hi = -Infinity, cx = 0, cz = 0, n = 0;
+    for (let i = 0; i < pos.count; i++) lo = Math.min(lo, pos.getY(i)), hi = Math.max(hi, pos.getY(i));
+    const cut = lo + (hi - lo) * 0.2;
+    for (let i = 0; i < pos.count; i++) if (pos.getY(i) < cut) cx += pos.getX(i), cz += pos.getZ(i), n++;
+    cx /= n; cz /= n;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y >= cut) continue;
+      const s = 1 - 0.2 * ((cut - y) / (cut - lo));
+      pos.setXYZ(i, cx + (pos.getX(i) - cx) * s, y, cz + (pos.getZ(i) - cz) * s);
+    }
+    pos.needsUpdate = true;
+    // Skin, not the scan's flat preview: a soft, broad highlight, a little less of it than plastic would give,
+    // and a warm sheen at the edges where light scatters back out through the skin.
+    const scan = mesh.material as THREE.MeshStandardMaterial;
+    mesh.material = new THREE.MeshPhysicalNodeMaterial({
+      map: scan.map, roughness: 0.6, metalness: 0, specularIntensity: 0.55,
+      sheen: 0.15, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xa86a55),
+    });
+  });
+  // the model's own arms and neck (a flat orange in its texture) in the face texture's average skin tone
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (!m || Array.isArray(m)) return;
+    // the shirt is one-sided: from behind and below, its folded collar showed the neck through it like a tear
+    if (m.name === 'Wolf3D_Outfit_Top') m.side = THREE.DoubleSide;
+    if (m.name === 'Wolf3D_Outfit_Bottom' && m.map) {
+      m.map = denim(m.map);
+      m.roughness = 0.9;
+      m.metalness = 0;
+      m.needsUpdate = true;
+    }
+    if (m.name !== 'Wolf3D_Body') return;
+    m.map = null;
+    m.color.set(0xc08f74);
+    m.needsUpdate = true;
+  });
+  head.attach(face);
+  return figure;
+}
+
+/**
+ * The outfit's black cargo joggers as blue jeans. The texture's shading (folds, seams, pockets, the stitching) is
+ * kept: its brightness is mapped from dark indigo up to worn mid-blue, with a fine diagonal twill over it.
+ */
+function denim(source: THREE.Texture) {
+  const img = source.image as CanvasImageSource & { width: number; height: number };
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  const data = g.getImageData(0, 0, c.width, c.height), d = data.data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const l = (d[i] + d[i + 1] + d[i + 2]) / 3;
+    lo = Math.min(lo, l);
+    hi = Math.max(hi, l);
+  }
+  const dark = [22, 30, 52], light = [92, 118, 158];
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    const x = p % c.width, y = (p / c.width) | 0;
+    const t = ((d[i] + d[i + 1] + d[i + 2]) / 3 - lo) / Math.max(1, hi - lo);
+    const twill = (x + y) % 4 < 2 ? 1.06 : 0.94;
+    for (let k = 0; k < 3; k++) d[i + k] = (dark[k] + (light[k] - dark[k]) * t) * twill;
+  }
+  g.putImageData(data, 0, 0);
+  const t = source.clone();
+  t.image = c;
+  t.needsUpdate = true;
+  return t;
+}
 
 const a = new THREE.Vector3(), b = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion(), parent = new THREE.Quaternion();
 
@@ -102,7 +214,14 @@ function freeze(root: THREE.Object3D) {
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   root.traverse((o) => {
     const skinned = o as THREE.SkinnedMesh;
-    if (!skinned.isSkinnedMesh || Array.isArray(skinned.material) || /teeth/i.test(skinned.material.name)) return;
+    // the figure's own head is hidden under the player's face (ownFace), and stays out of the frozen figure too
+    if (!skinned.isMesh || !skinned.visible || Array.isArray(skinned.material) || /teeth/i.test(skinned.material.name)) return;
+    if (!skinned.isSkinnedMesh) {
+      // a part that rides on a bone (the player's face, on the head) goes where the bone has carried it
+      const g = skinned.geometry.clone().applyMatrix4(skinned.matrixWorld);
+      still.add(new THREE.Mesh(g, skinned.material));
+      return;
+    }
     const from = skinned.geometry, pos = from.attributes.position, nor = from.attributes.normal;
     const g = new THREE.BufferGeometry();
     const at = new Float32Array(pos.count * 3), up = new Float32Array(pos.count * 3);

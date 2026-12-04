@@ -1,17 +1,21 @@
 // Thins a heavy .glb before it goes through the garage importer: node tools/dev/slim-glb.mjs in.glb out.glb [triangles]
+// A .gltf with its .bin beside it works too (in.gltf out.gltf): the new .bin is written next to the output.
 // Scanned and AI-generated models arrive with a million triangles; a car in this game wants about a hundred thousand.
 // Every indexed triangle mesh is simplified by the same share; textures and everything else pass through untouched.
 // ponytail: .glb only, and meshoptimizer comes in with @types/three rather than being listed in package.json.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 const [src, dst, wanted = '120000'] = process.argv.slice(2);
 if (!src || !dst) throw new Error('usage: node tools/dev/slim-glb.mjs in.glb out.glb [triangles]');
 const file = readFileSync(src);
-if (file.toString('latin1', 0, 4) !== 'glTF') throw new Error('not a .glb');
-const jsonLength = file.readUInt32LE(12);
-const json = JSON.parse(file.toString('utf8', 20, 20 + jsonLength));
-const bin = file.subarray(20 + jsonLength + 8, 20 + jsonLength + 8 + file.readUInt32LE(20 + jsonLength));
+const gltf = src.endsWith('.gltf');
+if (!gltf && file.toString('latin1', 0, 4) !== 'glTF') throw new Error('not a .glb');
+const jsonLength = gltf ? 0 : file.readUInt32LE(12);
+const json = gltf ? JSON.parse(file.toString('utf8')) : JSON.parse(file.toString('utf8', 20, 20 + jsonLength));
+// ponytail: a .gltf with one external buffer, as Sketchfab exports them
+const bin = gltf ? readFileSync(join(dirname(src), json.buffers[0].uri)) : file.subarray(20 + jsonLength + 8, 20 + jsonLength + 8 + file.readUInt32LE(20 + jsonLength));
 if (json.extensionsRequired?.some((e) => /draco|meshopt/i.test(e))) throw new Error('compressed geometry: export it without Draco or meshopt');
 
 const BYTES = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
@@ -94,6 +98,15 @@ json.accessors.forEach((a, i) => {
 for (const image of json.images ?? []) if (image.bufferView !== undefined) image.bufferView = carry(image.bufferView);
 json.bufferViews = views;
 json.buffers = [{ byteLength: length }];
+if (gltf) {
+  const binName = basename(dst).replace(/\.gltf$/, '.bin');
+  json.buffers[0].uri = binName;
+  const all = Buffer.concat(chunks);
+  writeFileSync(join(dirname(dst), binName), all);
+  writeFileSync(dst, JSON.stringify(json));
+  console.log(`${Math.round(before)} triangles -> ${after}, ${(bin.length / 1e6).toFixed(1)} MB -> ${(all.length / 1e6).toFixed(1)} MB`);
+  process.exit(0);
+}
 
 const text = Buffer.from(JSON.stringify(json));
 const head = Buffer.alloc(Math.ceil(text.length / 4) * 4, 0x20);

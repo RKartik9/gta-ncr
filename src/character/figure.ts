@@ -230,11 +230,11 @@ export class Figure {
     this.bottom.value.copy(bottom ?? new THREE.Color(0, 0, 0));
   }
 
-  /** Stands the figure `metres` tall. */
-  setHeight(metres: number) {
+  /** Stands the figure `metres` tall; `girth` over 1 makes them broader than the model, across and front to back. */
+  setHeight(metres: number, girth = 1) {
     this.scale = metres / this.source.tall;
     this.hipHeight = this.source.hips * this.scale;
-    this.inner.scale.setScalar(this.scale);
+    this.inner.scale.set(this.scale * girth, this.scale, this.scale * girth);
   }
 
   /**

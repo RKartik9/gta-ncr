@@ -55,6 +55,8 @@ export interface Hooks {
 }
 
 const PLAYER = 'rider/model.glb';
+/** metres: how tall the player stands */
+export const PLAYER_HEIGHT = 1.85;
 /** the men who drive the traffic */
 const DRIVERS = ['people/man_arab.glb', 'people/man_guy.glb'];
 /** m/s on foot: a walk (a stick pushed a little), a jog, a sprint */
@@ -164,6 +166,7 @@ export class Combat implements Ring {
       if (file === PLAYER) {
         // the player is always the same man; one more of him for when he turns up in the crowd
         this.self = figure;
+        figure.setHeight(PLAYER_HEIGHT, 1.1); // a tall man, and a solid one
         this.spare.set(file, [new Figure(source)]);
         this.warm.add(this.spare.get(file)![0].group);
       } else this.spare.set(file, [figure]);

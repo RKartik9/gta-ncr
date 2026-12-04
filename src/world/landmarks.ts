@@ -6,6 +6,7 @@ import { onNight } from '../render/sky.ts';
 import { poolTexture } from './props.ts';
 import { CITY } from '../config.ts';
 import type { Road } from './tile.ts';
+import { HOME } from './home.ts';
 
 // Positions in map metres from the CP origin (x east, z south), projected from OpenStreetMap.
 const INDIA_GATE = { x: 1251.6, z: 2069.2 };
@@ -86,6 +87,7 @@ export const NEIGHBOURHOODS: [string, number, number][] = CITY === 'mumbai' ? MU
 ];
 
 export function neighbourhood(x: number, z: number) {
+  if (HOME && Math.hypot(x - HOME.x, z - HOME.z) < 45) return 'Home';
   let best = REGION, d = 1100;
   for (const [name, nx, nz] of NEIGHBOURHOODS) {
     const dist = Math.hypot(x - nx, z - nz);

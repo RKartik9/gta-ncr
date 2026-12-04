@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { CITY, QUALITY_NAMES, type QualityName, detectGpu, pickQuality, query, saveQuality, savedQuality } from './config.ts';
 import { type Progress, clearProgress, loadProgress, saveProgress } from './save.ts';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
@@ -18,6 +19,7 @@ import { Traffic } from './world/traffic.ts';
 import { Pedestrians } from './world/pedestrians.ts';
 import { setSpeaker } from './hud/shouts.ts';
 import { buildLandmarks, neighbourhood } from './world/landmarks.ts';
+import { HOME, buildHome, homeBay } from './world/home.ts';
 import { CARS, type CarSpec, axleHeight, restLength, rideHeight } from './vehicle/cars.ts';
 import { loadGarage, loadImported, setupImporter } from './vehicle/garage.ts';
 import { seatRider } from './vehicle/rider.ts';
@@ -30,7 +32,7 @@ import { Hud, chooseStart, hideLoading, setLoading } from './hud/hud.ts';
 import { Sound } from './audio/sound.ts';
 import { Music } from './audio/music.ts';
 import { Phone } from './phone/phone.ts';
-import { type CarRef, Combat } from './character/combat.ts';
+import { type CarRef, Combat, PLAYER_HEIGHT } from './character/combat.ts';
 
 const RESUME = 'delhi-drive:resume';
 /** physics steps a frame may catch up at most: a slow frame that is made up with five steps of the whole world makes the next one slow too, and the picture locks up; past three the game slows down instead */
@@ -92,6 +94,7 @@ async function boot() {
   scene.add(buildBasePlane(grid.bounds));
   const world = await createPhysics(grid.bounds);
   buildLandmarks(scene, world, all.roads);
+  const home = buildHome(scene, world);
 
   // Cars load once and are kept, so switching back is instant.
   const models = new Map<string, Promise<CarModel>>();
@@ -183,6 +186,53 @@ async function boot() {
   };
   combat.setCar(carRef());
 
+  // The cars not being driven stand where they were left: at first each in its own bay of the carport at home
+  // (CARS index = bay), filled once the player comes near. Each has a collider of its own, made once and moved.
+  const parkedCars = new Map<number, CarModel>();
+  const parkedSolid = new Map<number, RAPIER.Collider>();
+  function park(i: number, m: CarModel, x: number, z: number, heading: number, ground = 0) {
+    const s = m.spec;
+    m.group.position.set(x, ground + rideHeight(s) + ROAD_HEIGHT, z);
+    m.group.quaternion.set(0, Math.sin(heading / 2), 0, Math.cos(heading / 2));
+    if (m.rider) m.rider.visible = false;
+    if (m.lean) m.lean.rotation.z = 0;
+    m.setBraking(false);
+    m.setLights(false);
+    if (!m.group.parent) scene.add(m.group);
+    let c = parkedSolid.get(i);
+    if (!c) parkedSolid.set(i, (c = world.createCollider(RAPIER.ColliderDesc.cuboid(s.width / 2, s.height / 2, s.length / 2))));
+    c.setTranslation({ x, y: ground + s.height / 2, z });
+    c.setRotation({ x: 0, y: Math.sin(heading / 2), z: 0, w: Math.cos(heading / 2) });
+    c.setEnabled(true);
+    parkedCars.set(i, m);
+  }
+  let garageFilled = false;
+  function fillGarage() {
+    garageFilled = true;
+    CARS.forEach((spec, i) => {
+      if (i >= 6) return; // ponytail: six bays; a seventh car still comes round on V
+      void getModel(spec).then(async (m) => {
+        await compile(m.group);
+        // it may have been taken out, or be standing elsewhere, by the time it has loaded
+        if (i === carIndex || parkedCars.has(i)) return;
+        const b = homeBay(i, m.spec.length);
+        park(i, m, b.x, b.z, b.heading);
+      });
+    });
+  }
+  /** The parked car whose side the player is standing at, if any: measured as combat.canEnter measures. */
+  function parkedBeside() {
+    if (!combat.onFoot || combat.player.state !== 'move') return -1;
+    const p = combat.player.pos;
+    for (const [i, m] of parkedCars) {
+      const c = m.group.position, dx = p.x - c.x, dz = p.z - c.z;
+      const h = 2 * Math.atan2(m.group.quaternion.y, m.group.quaternion.w);
+      const along = dx * Math.sin(h) + dz * Math.cos(h), across = dx * Math.cos(h) - dz * Math.sin(h);
+      if (Math.abs(along) < m.spec.length / 2 + 0.4 && Math.abs(across) < m.spec.width / 2 + 1.3) return i;
+    }
+    return -1;
+  }
+
   let switching = false;
   async function switchCar() {
     if (switching) return;
@@ -191,30 +241,50 @@ async function boot() {
       combat.dodge(keys.foot(), director.facing);
       return;
     }
+    await changeCar((carIndex + 1) % CARS.length);
+  }
+  /**
+   * Into car `next`. With `take`, it is a parked one the player is on foot beside: they walk to its door, and the
+   * car they came in stays where they left it. Without (V at the wheel), `next` is brought round to where the car
+   * is and the old one goes home to its bay (or away, in a city with no home).
+   */
+  async function changeCar(next: number, take = false) {
+    if (switching) return;
     switching = true;
-    const next = (carIndex + 1) % CARS.length;
-    // Say so straight away: the model may still be loading, and its shaders are readied before the swap, so the
-    // game keeps running (and the toast shows) instead of stalling on the first frame with the new car.
-    hud.say(`Bringing the ${CARS[next].name} round…`);
-    const incoming = await getModel(CARS[next]);
-    await compile(incoming.group);
+    const waiting = parkedCars.get(next);
+    if (!waiting) {
+      // Say so straight away: the model may still be loading, and its shaders are readied before the swap, so the
+      // game keeps running (and the toast shows) instead of stalling on the first frame with the new car.
+      hud.say(`Bringing the ${CARS[next].name} round…`);
+    }
+    const incoming = waiting ?? (await getModel(CARS[next]));
+    if (!waiting) await compile(incoming.group);
     const p = vehicle.body.translation();
     const heading = vehicle.heading;
     // the road under the old car (a flyover deck, or the ground below one), for the new one to stand on
     const ground = Math.max(0, p.y - rideHeight(model.spec) - 0.3);
+    const there = waiting && take ? { x: waiting.group.position.x, z: waiting.group.position.z, heading: 2 * Math.atan2(waiting.group.quaternion.y, waiting.group.quaternion.w) } : null;
     vehicle.dispose();
-    scene.remove(model.group);
+    if (waiting) {
+      parkedCars.delete(next);
+      parkedSolid.get(next)!.setEnabled(false);
+    }
+    if (take) park(carIndex, model, p.x, p.z, heading, ground);
+    else if (HOME && carIndex < 6) {
+      const b = homeBay(carIndex, model.spec.length);
+      park(carIndex, model, b.x, b.z, b.heading);
+    } else scene.remove(model.group);
     carIndex = next;
     model = incoming;
-    vehicle = new Vehicle(world, model.spec, p.x, p.z, heading, ground);
+    if (!model.group.parent) scene.add(model.group);
+    vehicle = there ? new Vehicle(world, model.spec, there.x, there.z, there.heading, 0) : new Vehicle(world, model.spec, p.x, p.z, heading, ground);
     combat.setCar(carRef());
     tyreFx.reset();
-    scene.add(model.group);
     carLamps.attach(model);
     readPose(current);
     previous.p.copy(current.p);
     previous.q.copy(current.q);
-    director.cut();
+    if (!take) director.cut();
     hud.setCar(model.spec.name, model.spec.credit ?? '');
     hud.say(model.spec.name);
     sound.setCar(model.spec);
@@ -281,7 +351,9 @@ async function boot() {
   };
   keys.on('KeyF', () => {
     if (hud.menuOpen || bigmap.open) return;
-    if (combat.onFoot) combat.enter();
+    const beside = combat.onFoot && !combat.canEnter ? parkedBeside() : -1;
+    if (beside >= 0) void changeCar(beside, true).then(() => combat.enter());
+    else if (combat.onFoot) combat.enter();
     else if (Math.abs(vehicle.speed) > 2) hud.say('Stop first');
     else if (combat.exit()) setFoot(true);
   });
@@ -568,7 +640,6 @@ async function boot() {
     carLamps.attach(model);
     carLamps.set(false, false);
   }
-
   renderer.setAnimationLoop((now: number) => {
     const began = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -661,7 +732,10 @@ async function boot() {
     // cars stop for anyone on foot in their lane: the people on the pavement, and whoever is out here fighting
     traffic.walkers = combat.obstacles.length ? [...pedestrians.positions, ...combat.obstacles] : pedestrians.positions;
     const here = carPos(), facing = foot ? director.facing : vehicle.heading;
-    hud.setPrompt(paused ? '' : combat.prompt);
+    const beside = !combat.prompt && !switching ? parkedBeside() : -1;
+    hud.setPrompt(paused ? '' : beside >= 0 ? `F|drive the ${CARS[beside].name}` : combat.prompt);
+    home?.update(paused ? 0 : dt, here.x, here.z);
+    if (HOME && !garageFilled && Math.hypot(here.x - HOME.x, here.z - HOME.z) < 600) fillGarage();
     if (foot) {
       hud.setHealth(combat.player.health / 100);
       hud.setHurt(paused ? 0 : dt, combat.player.health / 100);
@@ -685,7 +759,7 @@ async function boot() {
       // and laid over into a donut, where it is turning fast but hardly moving
       const turning = vehicle.body.angvel().y, sliding = Math.max(vehicle.wheelSlide[2], vehicle.wheelSlide[3]);
       const into = THREE.MathUtils.clamp(-Math.atan((vehicle.speed * turning) / 9.81) - THREE.MathUtils.clamp(turning * 0.18, -0.5, 0.5) * sliding, -0.8, 0.8);
-      model.lean.rotation.z += (into - model.lean.rotation.z) * Math.min(1, dt * 6);
+      model.lean.rotation.z += (into - model.lean.rotation.z) * Math.min(1, dt * 12);
     }
     if (model.rider) model.rider.visible = !foot && director.mode !== 'cockpit';
     model.setBraking(vehicle.braking);
@@ -708,7 +782,7 @@ async function boot() {
     traffic.setLights(dark);
     lampLights.update(dt, here);
 
-    if (foot) director.updateOnFoot(dt, here, 1.75, (from, dir, reach) => combat.sight(from, dir, reach));
+    if (foot) director.updateOnFoot(dt, here, PLAYER_HEIGHT, (from, dir, reach) => combat.sight(from, dir, reach));
     else director.update(dt, model.group, vehicle, spec);
     shadows.follow(here);
     daynight.follow(camera.position);
@@ -762,10 +836,17 @@ async function boot() {
 
     if (firstFrame) {
       firstFrame = false;
+      // The starting cells were streamed in before `streamer.prepare` was set, and the landmarks and the home are not
+      // the streamer's at all: their shaders were built in the frame each first came into view, India Gate, a tomb, a
+      // street of walls, a stall each (a twentieth of a second and more on a small laptop). Built here, once a frame
+      // has been drawn: before it the lamps and headlights are not yet lit, and shaders built for a different set of
+      // lights are not the ones the frames use. Nobody waits for it: three.js builds them a slice at a time, and
+      // waiting for the graphics driver to finish them all held the loading screen half a minute on High.
       hideLoading();
+      void Promise.all([compile(scene), streamer.readyAll()]).catch((err) => console.warn('Scene shaders not readied', err));
       prefetchNext();
       // the people who can be fought, drawn once out of sight: nobody waits for shaders at the first punch
-      void combat.ready.then(() => renderer.compileAsync(combat.warm, camera, scene)).then(() => {
+      void combat.ready.then(() => compile(combat.warm)).then(() => {
         const meshes: THREE.Object3D[] = [];
         combat.warm.traverse((o) => (o as THREE.Mesh).isMesh && o.visible && meshes.push(o));
         for (const m of meshes) m.visible = false;
