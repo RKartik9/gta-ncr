@@ -3,6 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { BODY_MASS, CHEST, CharacterBody, PELVIS, Ragdoll } from './ragdoll.ts';
 import { type Baked, type Figure, HIPS, LEFT_ARM, LEFT_HAND, NECK, HEAD_BONE, RIGHT_ARM, RIGHT_FOOT, RIGHT_HAND, SPINE, SPINE1, SPINE2, UPPER, blank, mix } from './figure.ts';
 import type { Gun } from './guns.ts';
+import { CARTON, STRAW } from './lassi.ts';
 
 /** the joints an elbow and a knee land with */
 const RIGHT_ELBOW = 12, RIGHT_KNEE = 18;
@@ -100,6 +101,7 @@ export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const _a = blank(), _b = blank();
 const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _axis = new THREE.Vector3();
 const _left = new THREE.Vector3(), _fwd = new THREE.Vector3(), _at = new THREE.Vector3(), _pole = new THREE.Vector3(), _fingers = new THREE.Vector3(), _palm = new THREE.Vector3();
+const _c = new THREE.Vector3(), _lips = new THREE.Vector3();
 const _look = new THREE.Matrix4(), _tilt = new THREE.Quaternion(), _euler = new THREE.Euler();
 const ORIGIN = new THREE.Vector3();
 /** 0 to 1, eased at both ends */
@@ -115,6 +117,11 @@ const LEFT_GRIP = { fingers: [-0.85, 0.1, 0.5], palm: [-0.15, 1, 0] } satisfies 
 const PALM = 0.085, FLESH = 0.022;
 /** a reload, as shares of the time it takes: the left hand to the magazine, out with it, a new one, back in, and back to the handguard */
 const RELOAD = [0.16, 0.38, 0.56, 0.8, 0.9];
+/**
+ * Drinking from a carton (the emote, `sip`), in seconds from the start: up at the mouth, drained and coming down,
+ * held at the chest (while he says how good it was), put away, and done.
+ */
+export const DRINK = { up: 0.75, sip: 2.4, down: 2.9, away: 4.6, end: 5.1 };
 const UP = new THREE.Vector3(0, 1, 0);
 type Q = { x: number; y: number; z: number; w: number };
 /** (x, y, z) turned by q */
@@ -182,6 +189,12 @@ export class Fighter {
   reloading = 0;
   /** seconds more the rifle is kept up at the shoulder whatever the legs are doing: firing, or looking down the sights */
   raise = 0;
+  /** seconds into drinking from the carton (see `sip`), or -1 when not */
+  drinking = -1;
+  /** the carton as it is held this frame: its middle and how it is turned, and whether it is in the hand at all */
+  readonly drinkAt = new THREE.Vector3();
+  readonly drinkTurn = new THREE.Quaternion();
+  drinkShown = false;
   /** how far the rifle is let down across the body, 0 to 1: nobody sprints with one at the shoulder */
   private lowered = 0;
   /** someone lies at their feet, in front of them: a kick is a stamp */
@@ -537,6 +550,60 @@ export class Fighter {
     figure.reach(LEFT_ARM, _at, _pole.set(0, -1, 0).addScaledVector(left, 0.45).addScaledVector(fwd, -0.2), _fingers, _palm);
   }
 
+  /** Starts drinking from the carton, if the hands are free and nothing else is going on. True if it has begun. */
+  startDrink() {
+    if (this.state !== 'move' || this.gun || this.armed || this.drinking >= 0) return false;
+    this.drinking = 0;
+    return true;
+  }
+
+  /**
+   * The carton to the lips: the right hand brings it up from the side, the straw goes to the mouth, the head goes
+   * back and the carton tips up further as it is drained, then down to the chest a moment, and away. The hand is
+   * put where it holds the carton (palm against its side, fingers round the front) and the arm bent to suit, as
+   * for the rifle. Laid over the pose for this frame only.
+   */
+  private sip(figure: Figure) {
+    const t = this.drinking, sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const left = _left.set(cos, 0, -sin), fwd = _fwd.set(sin, 0, cos);
+    // up at the mouth (0: at the chest), how far it has been drained, and how far in the hand at all (0: down at the side)
+    const up = t < DRINK.up ? smooth(t / DRINK.up) : 1 - smooth((t - DRINK.sip) / (DRINK.down - DRINK.sip));
+    const drained = smooth((t - DRINK.up) / (DRINK.sip - DRINK.up));
+    const held = smooth(t / 0.35) * (1 - smooth((t - DRINK.away) / (DRINK.end - DRINK.away)));
+
+    figure.overlay();
+    // the head back to drink, further as it empties; the chest lifts a little with it
+    const back = up * (0.55 + 0.45 * drained);
+    figure.bend(SPINE2, left, -0.06 * back);
+    figure.bend(NECK, left, -0.3 * back);
+    figure.bend(HEAD_BONE, left, -0.22 * back);
+    // afterwards, at the chest: the satisfied little nod of someone who enjoyed that
+    if (t > DRINK.down) figure.bend(HEAD_BONE, left, 0.12 * Math.sin(Math.min(1, (t - DRINK.down) / 0.8) * Math.PI));
+    figure.refresh();
+
+    // the carton: its top tipped towards the face, more as it drains; and at the chest, upright
+    const lean = up * (0.35 + 0.75 * drained);
+    const axis = _v.copy(UP).multiplyScalar(Math.cos(lean)).addScaledVector(fwd, -Math.sin(lean));
+    const face = _axis.copy(fwd).addScaledVector(axis, -fwd.dot(axis)).normalize();
+    const side = _c.crossVectors(axis, face);
+    this.drinkTurn.setFromRotationMatrix(_look.makeBasis(side, axis, face));
+    // the straw's end at the lips: in front of and above the head's bone, carried up and round as the head goes back
+    // (the 0.58 is the bends above, back and neck and head together); or the carton in front of the chest
+    const lips = _lips.copy(fwd).multiplyScalar(0.1).addScaledVector(UP, 0.075).applyAxisAngle(left, -0.58 * back);
+    const mouth = figure.at(HEAD_BONE, _mid).add(lips);
+    const atMouth = _at.copy(mouth).addScaledVector(axis, -STRAW.y).addScaledVector(side, -STRAW.x);
+    figure.at(SPINE2, this.drinkAt).addScaledVector(fwd, 0.3).addScaledVector(UP, -0.06).addScaledVector(left, -0.06).lerp(atMouth, up);
+    this.drinkShown = held > 0.3;
+
+    // the right hand round it: palm on the carton's right side, fingers wrapped across the front
+    _palm.copy(side);
+    _fingers.copy(face).addScaledVector(axis, 0.2).normalize();
+    _at.copy(this.drinkAt).addScaledVector(side, -CARTON.width / 2).addScaledVector(_fingers, -PALM * 0.75).addScaledVector(_palm, -FLESH);
+    // brought from wherever the hand was, and back there at the end
+    _at.lerp(figure.at(RIGHT_HAND, _mid), 1 - held);
+    figure.reach(RIGHT_ARM, _at, _pole.set(0, -1, 0).addScaledVector(left, -0.8).addScaledVector(fwd, -0.2), _fingers, _palm);
+  }
+
   /** Every frame: the state they are in runs its course, and the figure is moved to match. `blend` is how far between two physics steps the picture is. */
   update(dt: number, blend: number, ring: Ring) {
     const figure = this.figure;
@@ -659,8 +726,13 @@ export class Fighter {
       _axis.copy(sway.lean).divideScalar(angle);
       for (const [bone, share] of bones) figure.bend(bone, _axis, angle * share);
     }
+    // the carton: the right hand round it, not a fist; and put away whenever anything else starts
+    if (this.drinking >= 0 && ((this.drinking += dt) > DRINK.end || this.state !== 'move' || this.gun || this.armed)) this.drinking = -1;
+    this.drinkShown = false;
     figure.close(0, this.gun ? 1.05 : undefined);
+    figure.close(1, this.drinking >= 0 ? 0.85 : undefined);
     if (this.gun) this.shoulder(figure, this.gun, dt);
+    else if (this.drinking >= 0) this.sip(figure);
     figure.refresh();
 
     // the fist, the foot, or the far end of the stick: where it is, and how fast it is really going

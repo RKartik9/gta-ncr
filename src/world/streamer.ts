@@ -50,12 +50,14 @@ export class Streamer {
   /** metres from the car within which scenery is drawn, and within which its close-up detail is */
   private drawDistance: number;
   private detailDistance: number;
+  private buildingDistance: number;
   /** cells whose nearest edge is closer than this are loaded, and dropped again well beyond it (so a cell does not flicker at a border) */
   private loadDistance: number;
 
-  constructor(grid: Grid, dir: string, roads: Road[], scene: THREE.Scene, world: RAPIER.World, treeDensity: number, drawDistance: number, detailDistance: number) {
+  constructor(grid: Grid, dir: string, roads: Road[], scene: THREE.Scene, world: RAPIER.World, treeDensity: number, drawDistance: number, detailDistance: number, buildingDistance: number) {
     this.drawDistance = drawDistance;
     this.detailDistance = Math.min(detailDistance, drawDistance);
+    this.buildingDistance = Math.min(buildingDistance, drawDistance);
     this.loadDistance = drawDistance + LOAD_AHEAD;
     this.grid = grid;
     this.dir = dir;
@@ -86,7 +88,7 @@ export class Streamer {
    * `prepare` gathers them, which it does before its first await.
    */
   ready(chunks: Chunks) {
-    const out = chunks.list.flatMap((c) => [c.far, c.near]).filter((g) => !g.parent);
+    const out = chunks.list.flatMap((c) => [c.far, c.near, c.full, c.lod]).filter((g) => !g.parent);
     for (const g of out) chunks.group.add(g);
     const done = this.prepare(chunks.group);
     for (const g of out) chunks.group.remove(g);
@@ -116,7 +118,7 @@ export class Streamer {
 
   /** Every frame: draw only the chunks near (x, z). The rest stay loaded, ready for when the car gets there. */
   cull(x: number, z: number) {
-    for (const cell of this.cells.values()) cell.chunks.cull(x, z, this.drawDistance, this.detailDistance);
+    for (const cell of this.cells.values()) cell.chunks.cull(x, z, this.drawDistance, this.detailDistance, this.buildingDistance);
   }
 
   private async load(key: string) {

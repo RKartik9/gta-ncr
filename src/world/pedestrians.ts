@@ -436,6 +436,23 @@ export class Pedestrians {
     return best;
   }
 
+  /** The nearest person within `r` metres of (x, z) who could be spoken to: on their feet and not running; or null. */
+  nearestTo(x: number, z: number, r: number): Walker | null {
+    let best: Walker | null = null, d = r;
+    for (const w of this.walkers) {
+      if (!w.on || !['walk', 'idle', 'wait'].includes(w.state)) continue;
+      const dw = Math.hypot(w.x - x, w.z - z);
+      if (dw < d) [best, d] = [w, dw];
+    }
+    return best;
+  }
+
+  /** `w` has been spoken to from (x, z): stops, turns to face whoever it was, and stays a few seconds to hear them out. */
+  listen(w: Walker, x: number, z: number, seconds = 5) {
+    // `quiet` keeps them from also making a remark of their own about being walked past
+    Object.assign(w, { state: 'idle', timer: seconds, vx: 0, vz: 0, yaw: Math.atan2(x - w.x, z - w.z), quiet: seconds + 10 });
+  }
+
   /** `w` is in a fight or off their feet: left alone here until given back. */
   take(w: Walker) {
     w.state = 'taken';

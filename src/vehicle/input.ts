@@ -18,6 +18,8 @@ const PAD_BUTTONS: Record<number, string> = {
   9: 'Escape', // Menu [Options]: pause menu
   12: 'KeyT', // d-pad up: pause or run the clock
   13: 'KeyM', // d-pad down: map
+  15: 'KeyG', // d-pad right: on foot, greet whoever is close
+  14: 'KeyX', // d-pad left: on foot, insult them
   0: 'PadA', // A [cross]: also the handbrake while driving; on the map, set the waypoint
 };
 /** Controller buttons while the phone is out: the d-pad moves, A presses, B goes back. */

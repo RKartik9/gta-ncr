@@ -5,6 +5,7 @@ import type { Road } from './tile.ts';
 import { ROAD_HEIGHT } from './ground.ts';
 import { TRAFFIC_GROUPS, WRECK_GROUPS } from './physics.ts';
 import { signalMeshes } from './props.ts';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Instances, instanced } from '../render/instances.ts';
 import { TRAFFIC_KINDS, TRAFFIC_MIX, type TrafficKind } from '../vehicle/trafficModels.ts';
 
@@ -27,6 +28,8 @@ interface Edge {
 
 interface Car {
   on: boolean;
+  /** its colour, copied to whichever copy draws it this frame */
+  paint: THREE.Color;
   edge: number;
   next: number;
   /** metres along the edge */
@@ -80,8 +83,6 @@ interface Car {
   /** the turn it was last told to make, rad/s */
   spinY: number;
   kind: TrafficKind;
-  /** which copy of its kind's meshes it is drawn as */
-  slot: number;
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
 }
@@ -100,6 +101,13 @@ interface Controller {
 const PLAYER_LENGTH = 4.5;
 const BUCKET = 100;
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+/**
+ * Metres from the player beyond which a vehicle is drawn as a body-and-cabin block in its paint rather than its
+ * model: a model is thousands of triangles in every pass (picture, shadow cascades, occlusion), the block two dozen,
+ * and that far off through the haze it reads the same.
+ * ponytail: one distance for every kind and quality; scale it with the draw distance if it shows on ultra.
+ */
+const CAR_LOD = 90;
 /** signal cycle, seconds: each phase is green, then amber, then everything red for a moment */
 const GREEN = 14, AMBER = 3, CYCLE = 2 * (GREEN + AMBER + 1);
 const RED = 0, AMBER_ON = 1, GREEN_ON = 2;
@@ -162,6 +170,9 @@ export class Traffic {
   private shells: Instances[] = [];
   private wheels: Instances[] = [];
   private meshOf = new Map<TrafficKind, { shell: Instances; wheels: Instances }>();
+  /** every vehicle beyond CAR_LOD, as a block */
+  private blocks: Instances;
+  private size = new THREE.Vector3();
   private lamps: { head: THREE.MeshStandardNodeMaterial; tail: THREE.MeshStandardNodeMaterial }[] = [];
   /** the pool of light thrown on the road ahead of the nearest cars after dark, and the cars it is lent to */
   private beams: THREE.PointLight[] = [];
@@ -177,7 +188,6 @@ export class Traffic {
   private one = new THREE.Vector3(1, 1, 1);
   private up = new THREE.Vector3(0, 1, 0);
   private side = new THREE.Vector3(1, 0, 0);
-  private paint = new THREE.Color();
 
   /** `beams`: how many of the nearest cars light the road ahead of them at night (point lights: cheap only with clustered lighting) */
   constructor(scene: THREE.Scene, world: RAPIER.World, count: number, drawDistance: number, beams = 0) {
@@ -194,7 +204,6 @@ export class Traffic {
     const kinds = Array.from({ length: count }, (_, i) => TRAFFIC_KINDS[TRAFFIC_MIX[i % TRAFFIC_MIX.length]]);
     const per = new Map<TrafficKind, number>();
     for (const k of kinds) per.set(k, (per.get(k) ?? 0) + 1);
-    const shells = new Map<TrafficKind, Instances>();
     for (const [kind, n] of per) {
       // the materials remade for drawing many copies; the paint takes each copy's colour
       const shape = kind.shape();
@@ -205,16 +214,17 @@ export class Traffic {
       shell.castShadow = shell.receiveShadow = wheels.castShadow = true;
       // the copies move anywhere; the bounds worked out at the start mean nothing
       shell.frustumCulled = wheels.frustumCulled = false;
-      shells.set(kind, shell);
       this.shells.push(shell);
       this.wheels.push(wheels);
       this.meshOf.set(kind, { shell, wheels });
       scene.add(shell, wheels);
     }
-    const used = new Map<TrafficKind, number>();
+    const block = mergeGeometries([new THREE.BoxGeometry(1, 0.55, 1).translate(0, 0.275, 0), new THREE.BoxGeometry(0.88, 0.45, 0.6).translate(0, 0.775, -0.05)])!;
+    this.blocks = new Instances(block, instanced(new THREE.MeshStandardNodeMaterial({ roughness: 0.45, metalness: 0.3 }), true), Array(count).fill(HIDDEN), true);
+    this.blocks.castShadow = this.blocks.receiveShadow = true;
+    this.blocks.frustumCulled = false;
+    scene.add(this.blocks);
     kinds.forEach((kind) => {
-      const slot = used.get(kind) ?? 0;
-      used.set(kind, slot + 1);
       // A real body of the vehicle's own weight. While it drives, its speed is set each step to keep it on its line;
       // hit hard enough to knock it off, it is left to the physics. The box stands on the road (origin at its foot).
       const { width: w, height: h, length: l, mass } = kind;
@@ -230,8 +240,8 @@ export class Traffic {
         body,
       );
       body.setEnabled(false);
-      shells.get(kind)!.setColorAt(slot, new THREE.Color(kind.colours[Math.floor(Math.random() * kind.colours.length)]));
-      this.cars.push({ on: false, edge: 0, next: -1, s: 0, lane: 0, speed: 0, cruise: 1, aggression: 0, headway: 1.4, accel: 1.8, react: 0, laneTimer: 0, honk: 0, wait: 0, hurry: 0, brake: false, signal: 0, hornPitch: 1, honks: 0, spinY: 0, x: 0, z: 0, ox: 0, oz: 0, yaw: 0, spin: 0, stuck: 0, red: false, claim: -1, wrecked: false, wreckTime: 0, empty: false, vx: 0, vz: 0, kind, slot, body, collider });
+      const paint = new THREE.Color(kind.colours[Math.floor(Math.random() * kind.colours.length)]);
+      this.cars.push({ paint, on: false, edge: 0, next: -1, s: 0, lane: 0, speed: 0, cruise: 1, aggression: 0, headway: 1.4, accel: 1.8, react: 0, laneTimer: 0, honk: 0, wait: 0, hurry: 0, brake: false, signal: 0, hornPitch: 1, honks: 0, spinY: 0, x: 0, z: 0, ox: 0, oz: 0, yaw: 0, spin: 0, stuck: 0, red: false, claim: -1, wrecked: false, wreckTime: 0, empty: false, vx: 0, vz: 0, kind, body, collider });
     });
   }
 
@@ -362,7 +372,7 @@ export class Traffic {
     car.brake = false;
     // a bus or a truck has a deeper horn than a car, an auto a higher one
     // a new car each time a slot comes back, not the same one round again
-    this.meshOf.get(car.kind)!.shell.setColorAt(car.slot, this.paint.setHex(car.kind.colours[Math.floor(Math.random() * car.kind.colours.length)]));
+    car.paint.setHex(car.kind.colours[Math.floor(Math.random() * car.kind.colours.length)]);
     car.hornPitch = (car.kind.majorOnly ? 0.85 : car.kind.topSpeed < 12 ? 1.12 : 1) * (0.96 + Math.random() * 0.08);
     car.speed = e.speed * car.cruise * 0.6;
     car.ox = e.fz * e.lanes[car.lane];
@@ -635,7 +645,7 @@ export class Traffic {
       const car = near[Math.floor(Math.random() * near.length)];
       if (car) this.onHonk?.(car.x, car.z, Math.random() < 0.6 ? 'tap' : 'double', car.hornPitch);
     }
-    this.draw();
+    this.draw(px, pz);
     this.lampTimer -= dt;
     if (this.lampTimer <= 0) {
       this.lampTimer = 0.25;
@@ -755,25 +765,42 @@ export class Traffic {
     }
   }
 
-  private draw() {
+  /**
+   * The vehicles on the road are packed to the front of their meshes and only those drawn: a hidden copy squashed
+   * to nothing still had its every vertex worked in every pass, and most slots are empty most of the time.
+   */
+  private draw(px: number, pz: number) {
+    const used = new Map<Instances, number>();
+    let blocks = 0;
     for (const car of this.cars) {
-      const { kind, slot } = car, { shell, wheels } = this.meshOf.get(kind)!, n = kind.wheels.length;
-      if (!car.on) {
-        shell.setMatrixAt(slot, HIDDEN);
-        for (let k = 0; k < n; k++) wheels.setMatrixAt(slot * n + k, HIDDEN);
-        continue;
-      }
+      if (!car.on) continue;
+      const { kind } = car, { shell, wheels } = this.meshOf.get(kind)!, n = kind.wheels.length;
       const t = car.body.translation(), r = car.body.rotation();
       this.q.set(r.x, r.y, r.z, r.w);
-      shell.setMatrixAt(slot, this.m.compose(this.p.set(t.x, t.y + ROAD_HEIGHT, t.z), this.q, this.one));
-      shell.setExtraAt(slot, car.brake ? 1 : 0, car.signal & 1, (car.signal >> 1) & 1);
+      this.p.set(t.x, t.y + ROAD_HEIGHT, t.z);
+      if (Math.hypot(t.x - px, t.z - pz) > CAR_LOD) {
+        this.blocks.setMatrixAt(blocks, this.m.compose(this.p, this.q, this.size.set(kind.width, kind.height, kind.length)));
+        this.blocks.setColorAt(blocks++, car.paint);
+        continue;
+      }
+      const i = used.get(shell) ?? 0;
+      used.set(shell, i + 1);
+      shell.setMatrixAt(i, this.m.compose(this.p, this.q, this.one));
+      shell.setColorAt(i, car.paint);
+      shell.setExtraAt(i, car.brake ? 1 : 0, car.signal & 1, (car.signal >> 1) & 1);
       this.qs.setFromAxisAngle(this.side, car.spin).premultiply(this.q);
       kind.wheels.forEach(([wx, wz], k) => {
         this.w.set(wx, kind.wheelRadius, wz).applyQuaternion(this.q);
-        wheels.setMatrixAt(slot * n + k, this.m.compose(this.p.set(t.x + this.w.x, t.y + ROAD_HEIGHT + this.w.y, t.z + this.w.z), this.qs, this.one));
+        wheels.setMatrixAt(i * n + k, this.m.compose(this.p.set(t.x + this.w.x, t.y + ROAD_HEIGHT + this.w.y, t.z + this.w.z), this.qs, this.one));
       });
     }
-    for (const m of [...this.shells, ...this.wheels]) m.instanceMatrix.needsUpdate = true;
+    for (const [kind, { shell, wheels }] of this.meshOf) {
+      const count = used.get(shell) ?? 0;
+      shell.geometry.instanceCount = count;
+      wheels.geometry.instanceCount = count * kind.wheels.length;
+    }
+    this.blocks.geometry.instanceCount = blocks;
+    for (const m of [...this.shells, ...this.wheels, this.blocks]) m.instanceMatrix.needsUpdate = true;
   }
 
   /** Head and tail lamps glow after dark. */

@@ -2,13 +2,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { CarSpec } from '../vehicle/cars.ts';
 import { FIGURES, type Pedestrians, type Walker } from '../world/pedestrians.ts';
-import { shout } from '../hud/shouts.ts';
+import { type PlayerLine, playerSays, shout } from '../hud/shouts.ts';
 import { STRIKE_GROUPS } from '../world/physics.ts';
 import type { Traffic } from '../world/traffic.ts';
 import { clamp } from '../util.ts';
 import { Brain } from './brain.ts';
 import { Blood } from './blood.ts';
-import { Fighter, type Move, type Ring, type Thump, wrap } from './fighter.ts';
+import { DRINK, Fighter, type Move, type Ring, type Thump, wrap } from './fighter.ts';
+import { Lassi } from './lassi.ts';
 import { Figure, type Source, loadSource, woundSample } from './figure.ts';
 import { CHEST, HEAD } from './ragdoll.ts';
 import { Stick } from './stick.ts';
@@ -54,6 +55,8 @@ export interface Hooks {
   fade(on: boolean): void;
 }
 
+/** metres within which the player can talk to someone */
+const TALK_REACH = 4;
 const PLAYER = 'rider/model.glb';
 /** metres: how tall the player stands */
 export const PLAYER_HEIGHT = 1.85;
@@ -92,6 +95,8 @@ export class Combat implements Ring {
   prompt = '';
   readonly player: Fighter;
   readonly stick: Stick;
+  /** the carton of protein lassi he drinks (the emote) */
+  private lassi: Lassi;
   /** the figures made ahead of time, for the renderer to build their shaders before any of them is needed */
   readonly warm = new THREE.Group();
   /** everyone on foot here, for the traffic to stop for */
@@ -114,6 +119,8 @@ export class Combat implements Ring {
   /** drivers who mean to get out, once their car has stopped */
   private angry: { body: RAPIER.RigidBody; width: number; leave: () => boolean; wait: number }[] = [];
   private scared = 0;
+  /** when the player may next speak: one line at a time, not a stream of them */
+  private nextWord = 0;
   private outCold = 0;
   private dark = false;
   private fist = new RAPIER.Ball(0.14);
@@ -149,6 +156,7 @@ export class Combat implements Ring {
     this.player = this.fighters[0];
     for (const f of this.fighters) for (const b of [f.body.body, ...f.doll.parts]) this.owner.set(b.handle, f);
     this.stick = new Stick(scene, world);
+    this.lassi = new Lassi(scene);
     this.blood = new Blood(scene);
     this.warm.add(this.blood.sample, woundSample());
     this.armoury = new Armoury(scene);
@@ -338,6 +346,50 @@ export class Combat implements Ring {
       me.armed = true;
       this.stick.toHand();
     }
+  }
+
+  /**
+   * The player says something to whoever is nearest, or to the street if nobody is: a greeting, a compliment, an
+   * insult, or asking the way. They stop and turn to hear him out, then answer once he has finished. An insult
+   * thrown at someone bold enough can start a fight; with a rifle in his hands, it sends them running instead.
+   */
+  talk(kind: PlayerLine) {
+    const me = this.player, now = performance.now() / 1000;
+    if (!this.onFoot || me.state !== 'move' || now < this.nextWord) return;
+    this.nextWord = now + 1.5;
+    const w = this.people.nearestTo(me.pos.x, me.pos.z, TALK_REACH);
+    if (w) this.people.listen(w, me.pos.x, me.pos.z);
+    void playerSays(kind, me.pos.x, me.pos.z).then((seconds) => {
+      this.nextWord = Math.max(this.nextWord, performance.now() / 1000 + seconds);
+      if (!w) return;
+      // a beat after he stops, as people do; and only if they are still standing there to answer
+      setTimeout(() => {
+        if (!w.on || w.state !== 'idle') return;
+        const woman = this.people.isWoman(w);
+        if (kind !== 'insult') {
+          void shout(w, woman, kind === 'greet' ? 'greeted' : kind === 'compliment' ? 'praised' : 'directions', 1, true);
+          return;
+        }
+        if (this.weapon) {
+          this.people.give(w, w.x, w.z, w.yaw, me.pos);
+          void shout(w, woman, 'armed', 1, true);
+        } else if (w.nerve > 0.65 && Math.random() < 0.7 && this.promote(w, true)) void shout(w, woman, 'fight', 1, true);
+        else void shout(w, woman, 'insulted', 1, true);
+      }, (seconds + 0.25 + Math.random() * 0.3) * 1000);
+    });
+  }
+
+  /**
+   * The emote: a carton of rose protein lassi out of his pocket, drained through the straw, and once it is down
+   * from his lips, "मज़ा आ गया बेटा!". Only with his hands free (no rifle, no stick) and nothing else going on.
+   */
+  drink() {
+    const me = this.player;
+    if (!this.onFoot || !me.startDrink()) return;
+    // said as the carton comes down from his lips, unless he has been interrupted by then
+    setTimeout(() => {
+      if (me.drinking >= 0) void playerSays('drink', me.pos.x, me.pos.z);
+    }, (DRINK.sip + 0.35) * 1000);
   }
 
   /** Fists (null) or a rifle in the player's hands. The stick goes back on the boot first. */
@@ -843,6 +895,7 @@ export class Combat implements Ring {
       }
       if (shown) this.armoury.hold(me.gunAt, me.gunTurn, me.magOut, this.muzzle);
     }
+    this.lassi.hold(me.drinkAt, me.drinkTurn, me.on && this.onFoot && me.drinkShown);
     this.armoury.update(dt);
     this.stick.update();
 
@@ -857,6 +910,10 @@ export class Combat implements Ring {
       if (me.state !== 'move') this.prompt = '';
       else if (at && Math.hypot(at.x - me.pos.x, at.z - me.pos.z) < 1.9) this.prompt = me.armed ? 'E|put the stick back' : this.stick.where === 'ground' ? 'E|pick up the stick' : 'E|take the hockey stick';
       else if (this.canEnter) this.prompt = 'F|get in';
+    }
+    // someone close enough to talk to
+    if (this.onFoot && !this.prompt && me.state === 'move' && this.people.nearestTo(me.pos.x, me.pos.z, TALK_REACH)) {
+      this.prompt = 'G|greet;B|compliment;Z|ask the way;X|insult';
     }
   }
 

@@ -61,6 +61,16 @@ function column(g: GeoBuilder, x: number, z: number, r: number, y0: number, y1: 
   }
 }
 
+/** A facade texture's average colour, linear, so a building's distant box comes out the colour its wall reads as. */
+function averageColour(map: THREE.Texture): [number, number, number] {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(map.image as CanvasImageSource, 0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).toArray() as [number, number, number];
+}
+
 function centroid(ring: number[]): [number, number] {
   let x = 0, z = 0;
   for (let i = 0; i < ring.length; i += 2) {
@@ -95,6 +105,9 @@ export async function buildBuildings(tile: Tile, plaza: [number, number], chunks
   const arcade = new GeoBuilder(true);
   const porch = new GeoBuilder(true);
   const roofs = new GeoBuilder(true);
+  // every building again as a plain box in its wall's average colour, drawn in its place far off (see Chunks.cull)
+  const boxes = new GeoBuilder(true);
+  const average = cached('facade-averages', () => new Map(Object.values(facades).map((f) => [f, averageColour(f.map)])));
   const colliders = new Map<Chunk, { v: number[]; i: number[] }>();
   const tanks: THREE.Matrix4[] = [];
 
@@ -199,6 +212,8 @@ export async function buildBuildings(tile: Tile, plaza: [number, number], chunks
         if (fronted?.has(i)) wall(shops, shop, ax, az, bx, bz, y0, groundTop, outwardLeft, [1, 1, 1], seed);
         else if (ground) wall(style === 'colonial' ? arcade : shops, ground, ax, az, bx, bz, y0, groundTop, outwardLeft, [1, 1, 1], seed);
         wall(walls[style], facade, ax, az, bx, bz, groundTop, top, outwardLeft, tint, seed);
+        const avg = facade ? average.get(facade)! : [1, 1, 1];
+        wall(boxes, null, ax, az, bx, bz, y0, top, outwardLeft, [tint[0] * avg[0], tint[1] * avg[1], tint[2] * avg[2]], seed);
         if (isOuter) {
           colV.push(ax, 0, az, ax, top, az);
           const a = colBase + i * 2, c = colBase + j * 2;
@@ -257,6 +272,8 @@ export async function buildBuildings(tile: Tile, plaza: [number, number], chunks
 
     const k = 0.8 + h * 0.3;
     const roof = polygon(roofs, b.outer, b.holes, top, 9, k, k, k * 0.98);
+    // ponytail: triangulates the roof a second time; copy `roof`'s triangles over if loading a cell gets slow
+    polygon(boxes, b.outer, b.holes, top, 9, 0.55 * k, 0.53 * k, 0.5 * k);
 
     // Black plastic water tanks on the roof: nothing says "Delhi skyline" faster. Bombay's are blue (and so are its monsoon tarps).
     if ((style === 'plaster' || style === 'office') && top < 32 && Math.abs(ringArea(b.outer)) > 70) {
@@ -273,7 +290,7 @@ export async function buildBuildings(tile: Tile, plaza: [number, number], chunks
 
   const add = async (g: GeoBuilder, material: THREE.Material, name: string) => {
     if (!g.count) return;
-    chunks.addLayer(g, material, name, true);
+    chunks.addLayer(g, material, name, true, 'full');
     if (budget.due) await budget.wait();
   };
   /** `rooms`: the windows look into lit rooms (windowInteriors) rather than the texture's painted lights; shop signs keep those */
@@ -311,6 +328,13 @@ export async function buildBuildings(tile: Tile, plaza: [number, number], chunks
   await add(arcade, facadeMaterial(colonnade, 1, 3.5), 'colonnade');
   await add(porch, cached('m-porch', () => new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true })), 'porch');
   await add(roofs, cached('m-roof', () => new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 0.95, vertexColors: true })), 'roofs');
+
+  if (boxes.count) chunks.addLayer(boxes, cached('m-box', () => {
+    // far off at night the windows blur into a faint warm glow
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.9, vertexColors: true, emissive: 0xffc890, emissiveIntensity: 0 });
+    onNight((n) => (m.emissiveIntensity = 0.06 * n));
+    return m;
+  }), 'buildings-far', true, 'lod');
 
   const tankGeo = cached('g-tank', () => new THREE.CylinderGeometry(0.62, 0.66, 1.5, 12).translate(0, 0.95, 0));
   for (const [chunk, list] of chunks.bucket(tanks, (m) => [m.elements[12], m.elements[14]])) {

@@ -260,13 +260,15 @@ export class Hud {
 
   private prompt = $('prompt');
   private promptShown = '';
-  /** What the player can do where they stand, as "key|what it does"; '' for nothing. */
+  /** What the player can do where they stand, as "key|what it does", several joined by ';'; '' for nothing. */
   setPrompt(text: string) {
     if (text === this.promptShown) return;
     this.promptShown = text;
-    const [key, what] = text.split('|');
     this.prompt.classList.toggle('show', !!text);
-    if (text) this.prompt.innerHTML = `<kbd>${key}</kbd>${what}`;
+    if (text) this.prompt.innerHTML = text.split(';').map((option) => {
+      const [key, what] = option.split('|');
+      return `<kbd>${key}</kbd>${what}`;
+    }).join('<span class="gap"></span>');
   }
 
   /** The screen goes dark (knocked out), and comes back. */

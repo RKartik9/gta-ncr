@@ -63,6 +63,13 @@ export class Sound {
   private lines = new Map<string, Promise<AudioBuffer | null>>();
   /** when the last scream started: a street running from gunfire is a few voices, not a choir */
   private screamed = -9;
+  /**
+   * The one voice speaking, and when it ends: a shouted line, a grunt, a cry or a scream. People talking over each
+   * other came out as a babble where no one could be made out; now each waits for the last to finish.
+   */
+  private speaking: { src: AudioBufferSourceNode; until: number } | null = null;
+  /** the street's echo off the walls either side (as an impulse response), made the first time someone shouts */
+  private street: AudioBuffer | null = null;
   private engine: EngineVoice | null = null;
   private cylinders = 4;
   private diesel = false;
@@ -186,6 +193,11 @@ export class Sound {
         name = `${woman ? 'woman' : 'man'}-${kind}`;
         rate = clamp(woman ? voice / WOMAN_PITCH : voice, 0.85, 1.2);
         level = kind === 'grunt' ? 0.4 * clamp(strength, 0.5, 1.3) : kind === 'pain' ? 0.75 * clamp(strength, 0.7, 1.2) : 0.9;
+        // a death cuts off whoever is talking; anything else waits its turn, and is not said at all if it cannot be
+        if (this.speaking && t < this.speaking.until) {
+          if (kind !== 'death') return true;
+          this.speaking.src.stop();
+        }
         if (kind === 'scream') {
           if (t - this.screamed < 0.35) return true;
           this.screamed = t;
@@ -216,7 +228,38 @@ export class Sound {
     gain.gain.value = level;
     src.connect(gain).connect(out);
     src.start(t + wait);
+    if (name.startsWith('man-') || name.startsWith('woman-')) this.speaking = { src, until: t + wait + buf.duration / rate + 0.15 };
     return true;
+  }
+
+  /**
+   * A street's echo: two quick slaps off the facades either side, then a short tail dying away in under half a
+   * second, darker as it goes (the walls and the air take the highs first). Made from noise, so no file to load.
+   * A node of its own for each line, so it goes when the line does; only one voice speaks at a time anyway.
+   */
+  private echo() {
+    const ctx = this.ctx!, node = ctx.createConvolver();
+    node.buffer = this.street ??= this.streetEcho();
+    return node;
+  }
+
+  private streetEcho() {
+    const ctx = this.ctx!, rate = ctx.sampleRate, length = Math.floor(rate * 0.6);
+    const ir = ctx.createBuffer(2, length, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let low = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / rate;
+        // a one-pole lowpass whose cutoff falls with time
+        const k = 0.15 + 0.7 * Math.exp(-t * 6);
+        low += (Math.random() * 2 - 1 - low) * k;
+        d[i] = low * Math.exp(-t * 9) * 0.5;
+      }
+      // the slaps, a little apart in each ear
+      for (const [at, level] of [[0.018 + ch * 0.006, 0.7], [0.041 - ch * 0.005, 0.45]]) d[Math.floor(at * rate)] += level;
+    }
+    return ir;
   }
 
   private noiseLoop(buffer: AudioBuffer) {
@@ -419,16 +462,22 @@ export class Sound {
    * voice of their own, placed where they stand and muffled with distance. Each line is fetched the first time it
    * is wanted, so the first shout of a line comes a moment late.
    */
-  speak(file: string, rate: number, x: number, z: number) {
+  speak(file: string, rate: number, x: number, z: number, cut = false): Promise<number> {
     const ctx = this.ctx, distance = Math.hypot(x - this.ear.x, z - this.ear.z);
-    if (!ctx || distance > 60) return;
+    if (!ctx || distance > 60) return Promise.resolve(0);
     let line = this.lines.get(file);
     if (!line) this.lines.set(file, (line = fetch(`${import.meta.env.BASE_URL}sounds/${file}`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((b) => ctx.decodeAudioData(b))
       .catch((err) => (console.warn(`sound ${file} failed to load`, err), null))));
-    void line.then((buf) => {
-      if (!buf) return;
+    return line.then((buf) => {
+      // checked when it is ready to play, not when asked: a line still being fetched must not start over another.
+      // `cut` (the player talking) stops whoever it is instead.
+      if (!buf) return 0;
+      if (this.speaking && ctx.currentTime < this.speaking.until) {
+        if (!cut) return 0;
+        this.speaking.src.stop();
+      }
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = rate;
@@ -440,8 +489,15 @@ export class Sound {
       loud.gain.value = 2.4;
       const panner = this.place(x, z, 9);
       src.connect(muffle).connect(loud).connect(panner);
+      // A dry line sounds pasted on, like a recording, which is half of why the voices read as made up. Some of it
+      // goes to the walls and back, more the further off it is, as a voice down a street really does.
+      const wet = ctx.createGain();
+      wet.gain.value = 0.22 + Math.min(distance / 60, 1) * 0.35;
+      loud.connect(wet).connect(this.echo()).connect(panner);
       src.start();
+      this.speaking = { src, until: ctx.currentTime + buf.duration / rate + 0.25 };
       src.onended = () => panner.disconnect();
+      return buf.duration / rate;
     });
   }
 

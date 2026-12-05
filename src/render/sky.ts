@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
-import { exp, fog, max, positionView, positionWorld, pmremTexture, smoothstep, uniform } from 'three/tsl';
+import { exp, fog, max, positionView, positionWorld, pmremTexture, smoothstep, uniform, vec4 } from 'three/tsl';
 
 // A clear blue day with a light haze at the horizon, a warm dusk, and a blue-black night lit by sodium lamps.
 // degrees above the horizon at noon: Delhi's noon sun is 60 to 85 degrees up through the year. Lower, the shadows
@@ -21,17 +21,28 @@ export function sunAt(hour: number, out = new THREE.Vector3()) {
   return { elevation, dir: out.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elevation), THREE.MathUtils.degToRad(azimuth)) };
 }
 
-function makeSky(showSun: boolean) {
+/**
+ * The sky as seen is dimmed against the sky that lights the city: at full strength it is about eight times brighter than
+ * a sunlit wall, and the tone curve flattened it to white. The lighting environment keeps the whole of it.
+ */
+const SKY_SEEN = 0.16;
+
+function makeSky(showSun: boolean, gain = 1) {
   const sky = new SkyMesh();
   sky.scale.setScalar(10000);
-  sky.turbidity.value = 2.6;
-  sky.rayleigh.value = 2.2;
-  sky.mieCoefficient.value = 0.004;
+  // clean air and strong scattering: a deep blue overhead fading to pale at the horizon, not a white glare
+  sky.turbidity.value = 1.8;
+  sky.rayleigh.value = 2.8;
+  sky.mieCoefficient.value = 0.003;
   sky.mieDirectionalG.value = 0.82;
   sky.cloudCoverage.value = 0.28;
   sky.cloudDensity.value = 0.35;
   sky.cloudElevation.value = 0.55;
   sky.showSunDisc.value = showSun ? 1 : 0;
+  if (gain !== 1) {
+    const c = sky.material.colorNode as unknown as ReturnType<typeof vec4>;
+    sky.material.colorNode = vec4(c.rgb.mul(gain), 1);
+  }
   return sky;
 }
 
@@ -89,7 +100,7 @@ export class DayNight {
     this.renderer = renderer;
     this.hour = hour;
     this.speed = speed;
-    this.sky = makeSky(true);
+    this.sky = makeSky(true, SKY_SEEN);
     this.stars = makeStars();
     scene.add(this.sky, this.stars);
 
@@ -146,7 +157,7 @@ export class DayNight {
     // One shadow-casting light: the sun by day, the moon by night, swapped while both are near zero.
     if (elevation > -3) {
       this.lightDir.copy(dir);
-      this.sun.intensity = 5 * smooth(-3, 10, elevation);
+      this.sun.intensity = 4.2 * smooth(-3, 10, elevation);
       // orange only in the first and last hour of the sun; white the rest of the day
       this.sun.color.copy(SUN_LOW).lerp(SUN_HIGH, smooth(2, 16, elevation));
     } else {
@@ -161,13 +172,13 @@ export class DayNight {
     this.fogColour.value.copy(HAZE).lerp(NIGHT, n).lerp(DUSK, dusk * 0.6);
     // sky fill: by day a shadow is lit by the whole bright sky and the sunlit street, so it is blue-grey, never
     // black; a dim moonlit blue by night
-    this.hemi.intensity = 0.95 - 0.8 * n;
+    this.hemi.intensity = 1.5 - 1.35 * n;
     this.hemi.color.setHex(0xc4d0de).lerp(MOON, n);
     // Swapping scene.environment rebuilt every material's shader (half a second frozen at each dusk and dawn);
     // changing the texture behind one environment node is just a new binding.
     const env = this.envs[elevation > 12 ? 0 : elevation > -6 ? 1 : 2];
     if (this.env.value !== env) this.env.value = env;
-    this.scene.environmentIntensity = 0.45 - 0.27 * n;
+    this.scene.environmentIntensity = 0.85 - 0.67 * n;
     // ACES already lifts by 1/0.6; night needs more so lamps and windows carry the street
     this.renderer.toneMappingExposure = 0.88 + 0.37 * n;
     (this.stars.material as THREE.PointsMaterial).opacity = smooth(0.6, 1, n);

@@ -9,3 +9,4 @@ shots/
 tools/bake/raw/*/extract.json
 tools/voices/models/
 .venv-tts/
+__pycache__/

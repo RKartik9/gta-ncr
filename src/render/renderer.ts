@@ -185,7 +185,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const glow = quality.bloom ? bloom(colour, 0.07, 0.4, 2.2) : null;
   const lit = glow ? colour.add(glow) : colour;
   // Tone map and encode first, then grade on what the eye sees (after mrdoob's slop-newyork, MIT).
-  const look = { contrast: uniform(0.22), saturation: uniform(1.08), warmth: uniform(1) };
+  const look = { contrast: uniform(0.1), saturation: uniform(1.08), warmth: uniform(1) };
   const graded = grade(renderOutput(lit), look);
   // No MSAA on low: FXAA smooths the edges for almost nothing.
   pipeline.outputNode = quality.msaa ? graded : fxaa(graded);
@@ -248,7 +248,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
     /** night: 0 by day, 1 at night. Lamps and windows bloom at night without blowing out the daytime sun on glass. */
     setNight(night: number) {
       // nights a touch flatter and cooler, so lamps carry the colour rather than the grade
-      look.contrast.value = 0.22 - 0.02 * night;
+      look.contrast.value = 0.1 - 0.02 * night;
       look.warmth.value = 1 - night;
       if (!glow) return;
       glow.threshold.value = 2.2 - 1.4 * night;

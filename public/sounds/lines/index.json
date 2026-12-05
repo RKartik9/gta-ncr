@@ -21,10 +21,6 @@
    "woman": false
   },
   {
-   "id": "m6",
-   "woman": false
-  },
-  {
    "id": "w1",
    "woman": true
   },
@@ -38,9 +34,23 @@
   }
  ],
  "lines": {
-  "angry": 16,
-  "panic": 11,
-  "gawk": 9,
-  "fight": 10
+  "angry": 24,
+  "panic": 20,
+  "gawk": 18,
+  "fight": 18,
+  "bump": 16,
+  "passby": 22,
+  "armed": 12,
+  "greeted": 16,
+  "praised": 14,
+  "insulted": 16,
+  "directions": 14
+ },
+ "player": {
+  "greet": 12,
+  "compliment": 10,
+  "insult": 12,
+  "ask": 10,
+  "drink": 4
  }
 }

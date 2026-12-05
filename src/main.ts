@@ -119,7 +119,7 @@ async function boot() {
     rumble: (strength, ms) => keys.rumble(strength, ms),
     fade: (on) => hud.fade(on),
   });
-  const streamer = new Streamer(grid, area, all.roads, scene, world, quality.treeDensity, quality.drawDistance, quality.detailDistance);
+  const streamer = new Streamer(grid, area, all.roads, scene, world, quality.treeDensity, quality.drawDistance, quality.detailDistance, quality.buildingDistance);
   let booting = true, built = 0;
   streamer.onChange = (added, removed) => {
     if (added && booting) setLoading(`Building the city… ${++built} blocks of ${CITY === 'mumbai' ? 'Bombay' : 'Delhi'}`, false, 0.18 + Math.min(0.7, built * 0.07));
@@ -360,6 +360,13 @@ async function boot() {
   keys.on('KeyE', () => combat.interact());
   keys.on('KeyJ', () => combat.attack());
   keys.on('KeyQ', () => combat.kick());
+  // talking to people on the pavement
+  keys.on('KeyG', () => combat.talk('greet'));
+  keys.on('KeyB', () => combat.talk('compliment'));
+  keys.on('KeyZ', () => combat.talk('ask'));
+  keys.on('KeyX', () => combat.talk('insult'));
+  // the emote: a carton of protein lassi
+  keys.on('KeyU', () => combat.drink());
   keys.on('Mouse1', () => combat.kick());
   keys.on('Space', () => combat.dodge(keys.foot(), director.facing));
   keys.on('Mouse0', () => !hud.menuOpen && !bigmap.open && combat.attack());
@@ -384,7 +391,7 @@ async function boot() {
   traffic.walkers = pedestrians.positions;
   pedestrians.vehicles = traffic.positions;
   traffic.onHonk = (x, z, kind, pitch) => sound.honk(x, z, kind, pitch);
-  setSpeaker((file, rate, x, z) => sound.speak(file, rate, x, z));
+  setSpeaker((file, rate, x, z, cut) => sound.speak(file, rate, x, z, cut));
   bigmap.setTiles([all]);
   const toggleMap = (open = !bigmap.open) => {
     if (open) hud.toggleMenu(false);

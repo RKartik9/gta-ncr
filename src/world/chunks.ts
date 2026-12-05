@@ -20,6 +20,10 @@ export interface Chunk {
   far: THREE.Group;
   /** drawn only close by: leaf sprays, street furniture, signals */
   near: THREE.Group;
+  /** full-detail buildings, drawn out to the building distance */
+  full: THREE.Group;
+  /** the same buildings as plain boxes, drawn from there out to the draw distance in their place */
+  lod: THREE.Group;
 }
 
 /**
@@ -39,7 +43,7 @@ export class Chunks {
     let chunk = this.byKey.get(key);
     if (!chunk) {
       // neither group is in the scene until `cull` puts it there
-      chunk = { x: i * size, z: j * size, size, far: new THREE.Group(), near: new THREE.Group() };
+      chunk = { x: i * size, z: j * size, size, far: new THREE.Group(), near: new THREE.Group(), full: new THREE.Group(), lod: new THREE.Group() };
       this.byKey.set(key, chunk);
       this.list.push(chunk);
     }
@@ -60,20 +64,20 @@ export class Chunks {
   }
 
   /** A merged layer of the city (roads, one style of wall, roofs), cut into a mesh per chunk. */
-  addLayer(b: GeoBuilder, material: THREE.Material, name: string, castShadow: boolean) {
+  addLayer(b: GeoBuilder, material: THREE.Material, name: string, castShadow: boolean, group: 'far' | 'full' | 'lod' = 'far') {
     for (const part of b.buildChunks(LAYER_CHUNK)) {
       const mesh = new THREE.Mesh(part.geometry, material);
       mesh.name = name;
       mesh.castShadow = castShadow;
       mesh.receiveShadow = true;
       // any point inside the square finds the chunk; the corner itself can round down into the next one over
-      this.at(part.x + LAYER_CHUNK / 2, part.z + LAYER_CHUNK / 2, LAYER_CHUNK).far.add(mesh);
+      this.at(part.x + LAYER_CHUNK / 2, part.z + LAYER_CHUNK / 2, LAYER_CHUNK)[group].add(mesh);
     }
   }
 
   /** Nothing in a cell moves by itself: work out where each piece sits once, rather than again every frame. */
   freeze() {
-    for (const c of this.list) for (const g of [c.far, c.near]) g.traverse((o) => {
+    for (const c of this.list) for (const g of [c.far, c.near, c.full, c.lod]) g.traverse((o) => {
       o.updateMatrix();
       o.matrixAutoUpdate = false;
     });
@@ -81,13 +85,17 @@ export class Chunks {
 
   /**
    * Puts the chunks within `draw` metres of (x, z) in the scene, and their close-up detail within `detail`.
-   * The rest are taken out altogether: even a hidden object costs a little every frame, and a city has thousands.
+   * Buildings are drawn whole within `building` and as plain boxes beyond it: a textured, window-lit block is a dozen
+   * draws, its box one, and through the haze nobody can tell. The rest are taken out altogether: even a hidden
+   * object costs a little every frame, and a city has thousands.
    */
-  cull(x: number, z: number, draw: number, detail: number) {
+  cull(x: number, z: number, draw: number, detail: number, building: number) {
     for (const c of this.list) {
       const d = Math.hypot(Math.max(c.x - x, 0, x - c.x - c.size), Math.max(c.z - z, 0, z - c.z - c.size));
       this.show(c.far, d < draw);
       this.show(c.near, d < detail);
+      this.show(c.full, d < building);
+      this.show(c.lod, d >= building && d < draw);
     }
   }
 
@@ -100,8 +108,7 @@ export class Chunks {
   /** Every mesh of the cell, in the scene or not. */
   traverse(fn: (o: THREE.Object3D) => void) {
     for (const c of this.list) {
-      c.far.traverse(fn);
-      c.near.traverse(fn);
+      for (const g of [c.far, c.near, c.full, c.lod]) g.traverse(fn);
     }
   }
 }
