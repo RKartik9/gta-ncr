@@ -197,7 +197,7 @@ export class Keyboard {
       x: stronger(held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), this.raw.x),
       y: stronger(held('ArrowUp', 'KeyW') - held('ArrowDown', 'KeyS'), -this.raw.y),
       sprint: !!held('ShiftLeft', 'ShiftRight') || this.pad.handbrake,
-      block: !!held('KeyK', 'Mouse2') || this.raw.lt > 0.3,
+      block: d.has('Mouse2') || this.raw.lt > 0.3,
     };
   }
 

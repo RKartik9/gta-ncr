@@ -173,6 +173,13 @@ function nodeMaterial(m: THREE.Material, pose: () => void) {
 const TOPS = [0xf2efe6, 0xf2efe6, 0x9cc3e0, 0x7a1f2b, 0xe8892b, 0xd9a521, 0xd6578a, 0x2f7a4a, 0x1d1f22, 0x24345e, 0x8a8f96, 0xc9c0e8, 0xb34428];
 const BOTTOMS = [0x2a3a5a, 0x2a3a5a, 0x1c1c1e, 0x8a7a5a, 0x5a5e66, 0xeeeae0, 0x6a4a32, 0x3d4a2e];
 const pick = (list: number[]) => new THREE.Color(list[Math.floor(Math.random() * list.length)]);
+/** The tops by the name the player calls them (tools/voices/make-lines.py has a line for each); lavender has none. */
+const COLOUR: Record<number, string> = {
+  0xf2efe6: 'white', 0x9cc3e0: 'blue', 0x24345e: 'blue', 0x7a1f2b: 'red', 0xb34428: 'red', 0xe8892b: 'orange',
+  0xd9a521: 'yellow', 0xd6578a: 'pink', 0x2f7a4a: 'green', 0x1d1f22: 'black', 0x8a8f96: 'grey',
+};
+/** What colour `w` has on, by name, or undefined if it has none (or they wear their clothes as made). */
+export const colourOf = (w: Walker): string | undefined => COLOUR[w.top.getHex()];
 
 /** Texels a row in a figure's pose texture. */
 const POSE_WIDTH = 2048;

@@ -3,19 +3,22 @@
  * squaring up to the player, walked into or walked past by him, at the sight of his rifle, and in answer when he
  * talks to them. The player has a voice of his own too: a greeting, a compliment, an insult, asking the way, and
  * how good that drink was (the emote). The lines are spoken by an AI voice told how to say each (angry, terrified,
- * casual), made ahead of time by tools/voices/make-lines.py into public/sounds/lines: eight street voices, five men
+ * casual), made ahead of time by tools/voices/make-lines.py into public/sounds/lines: seven street voices, four men
  * and three women, and the player's. Each person is given one the first time they speak, at a pitch of their own, and keeps it.
  */
-export type ShoutKind = 'angry' | 'panic' | 'gawk' | 'fight' | 'bump' | 'passby' | 'armed' | 'greeted' | 'praised' | 'insulted' | 'directions';
+export type ShoutKind =
+  | 'angry' | 'panic' | 'gawk' | 'fight' | 'bump' | 'passby' | 'armed' | 'greeted' | 'praised' | 'insulted' | 'directions'
+  | 'outfit' | 'pestered' | 'betrayed' | 'cold';
 /** what the player can say to someone */
-export type PlayerLine = 'greet' | 'compliment' | 'insult' | 'ask' | 'drink';
+export type PlayerLine = 'greet' | 'compliment' | 'insult' | 'ask' | 'drink' | 'lilbro';
 
 /** whoever is shouting: a walker, or a fighter's feet */
 type Who = { x: number; z: number };
 /** plays a line; resolves to how many seconds it lasts, or 0 if it was not said. `cut`: said over whoever is talking, who stops. */
 type Speaker = (file: string, rate: number, x: number, z: number, cut?: boolean) => Promise<number>;
 
-let index: { voices: { id: string; woman: boolean }[]; lines: Partial<Record<ShoutKind, number>>; player?: Partial<Record<PlayerLine, number>> } | null = null;
+// the player's also has `compliment-m-red` and the like: said to a man (m) or woman (w) about the colour they have on
+let index: { voices: { id: string; woman: boolean }[]; lines: Partial<Record<ShoutKind, number>>; player?: Record<string, number> } | null = null;
 void fetch(`${import.meta.env.BASE_URL}sounds/lines/index.json`)
   .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
   .then((j) => (index = j))
@@ -52,9 +55,14 @@ export function shout(who: Who, woman: boolean, kind: ShoutKind, chance = 1, ans
   return speaker(`lines/${me.voice}/${kind}-${pick(lines)}.mp3`, me.rate, who.x, who.z);
 }
 
-/** The player says a line of `kind` where he stands, over anyone else talking. Resolves to its length in seconds (0 if there is none). */
-export function playerSays(kind: PlayerLine, x: number, z: number): Promise<number> {
-  const lines = index?.player?.[kind];
-  if (!lines || !speaker) return Promise.resolve(0);
-  return speaker(`lines/player/${kind}-${pick(lines)}.mp3`, 1, x, z, true);
+/**
+ * The player says a line of `kind` where he stands, over anyone else talking; `about` narrows it to them (such as
+ * `w-red`, a woman in red) when there is a line for that. Resolves to its length in seconds (0 if there is none),
+ * and whether it was the narrower line.
+ */
+export async function playerSays(kind: PlayerLine, x: number, z: number, about?: string): Promise<{ seconds: number; about: boolean }> {
+  const own = about && index?.player?.[`${kind}-${about}`] ? `${kind}-${about}` : kind;
+  const lines = index?.player?.[own];
+  if (!lines || !speaker) return { seconds: 0, about: false };
+  return { seconds: await speaker(`lines/player/${own}-${pick(lines)}.mp3`, 1, x, z, true), about: own !== kind };
 }

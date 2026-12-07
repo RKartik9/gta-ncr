@@ -367,6 +367,8 @@ async function boot() {
   keys.on('KeyX', () => combat.talk('insult'));
   // the emote: a carton of protein lassi
   keys.on('KeyU', () => combat.drink());
+  // K: he talks big (blocking is the right mouse button)
+  keys.on('KeyK', () => combat.quip('lilbro'));
   keys.on('Mouse1', () => combat.kick());
   keys.on('Space', () => combat.dodge(keys.foot(), director.facing));
   keys.on('Mouse0', () => !hud.menuOpen && !bigmap.open && combat.attack());

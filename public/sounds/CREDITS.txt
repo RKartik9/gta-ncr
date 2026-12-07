@@ -36,5 +36,5 @@ https://github.com/mrdoob/slop-newyork (MIT). The colour grade and the warm grou
 
 lines/: what people in the street shout, spoken by AI4Bharat's Indic Parler-TTS
   (https://huggingface.co/ai4bharat/indic-parler-tts, Apache 2.0), told in words how to say each line (angry,
-  terrified, casual), by its Hindi speakers Rohit, Aman, Divya and Rani; eight voices in all, some made by a shift
-  in pitch. Regenerate with tools/voices/make-lines.py.
+  terrified, casual), by its Hindi speakers Rohit, Aman, Divya and Rani; seven street voices, some made by a shift
+  in pitch, and the player (Rohit, unshifted). Regenerate with tools/voices/make-lines.py.

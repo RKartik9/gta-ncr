@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { CarSpec } from '../vehicle/cars.ts';
-import { FIGURES, type Pedestrians, type Walker } from '../world/pedestrians.ts';
+import { FIGURES, colourOf, type Pedestrians, type Walker } from '../world/pedestrians.ts';
 import { type PlayerLine, playerSays, shout } from '../hud/shouts.ts';
 import { STRIKE_GROUPS } from '../world/physics.ts';
 import type { Traffic } from '../world/traffic.ts';
@@ -121,6 +121,8 @@ export class Combat implements Ring {
   private scared = 0;
   /** when the player may next speak: one line at a time, not a stream of them */
   private nextWord = 0;
+  /** what the player has lately said to whom: nice words (of them compliments) and insults, and when he last spoke */
+  private talked = new WeakMap<Walker, { nice: number; praise: number; rude: number; at: number }>();
   private outCold = 0;
   private dark = false;
   private fist = new RAPIER.Ball(0.14);
@@ -350,31 +352,47 @@ export class Combat implements Ring {
 
   /**
    * The player says something to whoever is nearest, or to the street if nobody is: a greeting, a compliment, an
-   * insult, or asking the way. They stop and turn to hear him out, then answer once he has finished. An insult
-   * thrown at someone bold enough can start a fight; with a rifle in his hands, it sends them running instead.
+   * insult, or asking the way. A compliment or an insult is about the colour they have on, when he has a line for
+   * it. They stop and turn to hear him out, then answer once he has finished, remembering what he said to them
+   * lately: compliments over and over make them wary, an insult after nice words stings more, nice words after an
+   * insult get the cold shoulder, and each insult makes a fight likelier. With a rifle in his hands, an insult
+   * sends them running instead.
    */
   talk(kind: PlayerLine) {
     const me = this.player, now = performance.now() / 1000;
     if (!this.onFoot || me.state !== 'move' || now < this.nextWord) return;
     this.nextWord = now + 1.5;
     const w = this.people.nearestTo(me.pos.x, me.pos.z, TALK_REACH);
+    const woman = w ? this.people.isWoman(w) : false, colour = w && colourOf(w);
     if (w) this.people.listen(w, me.pos.x, me.pos.z);
-    void playerSays(kind, me.pos.x, me.pos.z).then((seconds) => {
+    void playerSays(kind, me.pos.x, me.pos.z, colour ? `${woman ? 'w' : 'm'}-${colour}` : undefined).then(({ seconds, about }) => {
       this.nextWord = Math.max(this.nextWord, performance.now() / 1000 + seconds);
       if (!w) return;
+      // a minute and a half on, they have let it go
+      let them = this.talked.get(w);
+      if (!them || now - them.at > 90) this.talked.set(w, (them = { nice: 0, praise: 0, rude: 0, at: now }));
+      const before = { ...them };
+      them.at = now;
+      if (kind === 'insult') them.rude++;
+      else if (kind !== 'ask') them.nice++;
+      if (kind === 'compliment') them.praise++;
       // a beat after he stops, as people do; and only if they are still standing there to answer
       setTimeout(() => {
         if (!w.on || w.state !== 'idle') return;
-        const woman = this.people.isWoman(w);
         if (kind !== 'insult') {
-          void shout(w, woman, kind === 'greet' ? 'greeted' : kind === 'compliment' ? 'praised' : 'directions', 1, true);
+          const answer = before.rude ? 'cold'
+            : kind === 'greet' ? 'greeted'
+            : kind === 'ask' ? 'directions'
+            : before.praise >= 2 ? 'pestered'
+            : about ? 'outfit' : 'praised';
+          void shout(w, woman, answer, 1, true);
           return;
         }
         if (this.weapon) {
           this.people.give(w, w.x, w.z, w.yaw, me.pos);
           void shout(w, woman, 'armed', 1, true);
-        } else if (w.nerve > 0.65 && Math.random() < 0.7 && this.promote(w, true)) void shout(w, woman, 'fight', 1, true);
-        else void shout(w, woman, 'insulted', 1, true);
+        } else if (w.nerve > 0.65 - 0.25 * before.rude && Math.random() < 0.7 && this.promote(w, true)) void shout(w, woman, 'fight', 1, true);
+        else void shout(w, woman, before.nice ? 'betrayed' : 'insulted', 1, true);
       }, (seconds + 0.25 + Math.random() * 0.3) * 1000);
     });
   }
@@ -390,6 +408,14 @@ export class Combat implements Ring {
     setTimeout(() => {
       if (me.drinking >= 0) void playerSays('drink', me.pos.x, me.pos.z);
     }, (DRINK.sip + 0.35) * 1000);
+  }
+
+  /** A line said to nobody in particular, such as "lil bro karwa dega kya?" from his guard goes up (K): one at a time, like talk. */
+  quip(kind: PlayerLine) {
+    const me = this.player, now = performance.now() / 1000;
+    if (!this.onFoot || now < this.nextWord) return;
+    this.nextWord = now + 1.5;
+    void playerSays(kind, me.pos.x, me.pos.z).then(({ seconds }) => (this.nextWord = Math.max(this.nextWord, performance.now() / 1000 + seconds)));
   }
 
   /** Fists (null) or a rifle in the player's hands. The stick goes back on the boot first. */

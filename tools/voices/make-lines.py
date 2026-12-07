@@ -6,7 +6,7 @@ and public/sounds/lines/index.json for the game (src/hud/shouts.ts) to know what
 The voices are AI4Bharat's Indic Parler-TTS (https://huggingface.co/ai4bharat/indic-parler-tts, Apache 2.0): a
 neural voice told in words how to say each line (angry and shouting, terrified, casual), by one of its Hindi
 speakers, so a line comes out with feeling instead of read aloud. Rohit and Aman for the men, Divya and Rani for
-the women, and a couple more of each made by a shift in pitch: eight people in all, and the player.
+the women, and a couple more of each asked for a deeper or higher voice: seven people in all, and the player.
 
     uv venv --python 3.12 .venv-tts && uv pip install --python .venv-tts/bin/python torch soundfile git+https://github.com/huggingface/parler-tts.git
     .venv-tts/bin/hf auth login     # the model is gated: accept its terms on Hugging Face first
@@ -107,6 +107,29 @@ LINES = {
         "अपनी शक्ल देखी है?", "पागल है क्या?", "चल निकल यहाँ से!", "तू होगा!", "बदतमीज़!",
         "माँ-बाप ने यही सिखाया है?", "जा जा, अपना काम कर!", "मुँह मत लग मेरे!", "बहुत बोल रहा है तू!",
         "दोबारा बोल के दिखा!", "छी, क्या आदमी है!", "पुलिस बुलाऊँ क्या?",
+        "मेरे कपड़ों से तुझे क्या?", "तेरे पैसे से लिया है क्या?",
+    ],
+    # answering a compliment on what they are wearing
+    "outfit": [
+        "सरोजिनी से लिया, बस तीन सौ का!", "मम्मी ने दिलाया है!", "अरे, पुराना है ये तो!",
+        "सच में? आज पहली बार पहना है!", "सेल में मिला, आधे दाम पे!", "थैंक यू, मेरा फ़ेवरेट है ये!",
+    ],
+    # complimented again and again by the same stranger
+    "pestered": [
+        "हाँ हाँ, सुन लिया, अब जाओ।", "बार-बार क्यों बोल रहे हो? क्या चाहिए?", "भाई, कुछ बेचना है क्या?",
+        "बस, बहुत हो गया, थैंक यू।", "पीछा क्यों कर रहे हो मेरा?", "पैसे नहीं हैं मेरे पास, पहले बता दूँ।",
+        "अजीब आदमी है यार!", "ठीक है ठीक है, जाओ अब।",
+    ],
+    # insulted by someone who was being nice a moment ago
+    "betrayed": [
+        "अभी तो तारीफ़ कर रहा था!", "ये क्या पलटी मारी तूने?", "पल में तोला, पल में माशा!",
+        "दिमाग़ घूम गया क्या तेरा?", "अच्छा, तो ये असली शक्ल है तेरी!", "मैंने तो सोचा था तू भला आदमी है!",
+        "दो मुँहा साँप!", "अभी तो नमस्ते कर रहा था!",
+    ],
+    # spoken to nicely by someone who insulted them a moment ago
+    "cold": [
+        "अब मक्खन लगा रहा है?", "पहले गाली, अब तारीफ़?", "दूर रह मुझसे!", "पहले माफ़ी माँग!",
+        "रहने दे, रहने दे।", "बात मत कर मुझसे।", "अब याद आई तमीज़?", "चल हट, नौटंकी!",
     ],
     # answering the player asking the way
     "directions": [
@@ -124,21 +147,59 @@ PLAYER_LINES = {
         "नमस्ते जी!", "और भाई, क्या हाल है?", "राम राम!", "कैसे हो भाई?", "हैलो!", "क्या चल रहा है?",
         "सब बढ़िया?", "और बताओ, क्या हाल चाल?", "नमस्कार!", "ओए, कैसा है?", "हाय, कैसे हो?", "सलाम भाई!",
     ],
+    # for whoever has on something with no name below
     "compliment": [
-        "क्या बात है, बड़े स्मार्ट लग रहे हो!", "शर्ट मस्त है भाई!", "आज तो जच रहे हो!",
-        "वाह, क्या स्टाइल है!", "आप बहुत अच्छे लग रहे हो।", "जूते कहाँ से लिए? बढ़िया हैं!",
-        "एकदम हीरो लग रहे हो!", "आपकी स्माइल बहुत प्यारी है।", "क्या पर्सनैलिटी है भाई!", "बाल तो कमाल के हैं!",
+        "भाई, आपकी स्माइल बड़ी प्यारी है!", "क्या फ़िटनेस है, जिम जाते हो?", "बालों का स्टाइल कहाँ से करवाया?",
+        "आपकी घड़ी बढ़िया है!", "एकदम हीरो लग रहे हो!", "आज तो बड़े स्मार्ट लग रहे हो!",
     ],
     "insult": [
-        "अबे हट!", "क्या देख रहा है बे?", "शक्ल देखी है अपनी?", "चल निकल!", "बड़ा आया हीरो!",
-        "अबे ओ, घूर क्या रहा है?", "तेरे जैसे बहुत देखे हैं!", "जा ना, अपना काम कर!", "क्या बे, डर गया?",
-        "ओए, रास्ते से हट!", "बकवास मत कर!", "चल फूट यहाँ से!",
+        "चाल तो देख, बत्तख जैसी!", "शक्ल पे बारह बज रहे हैं!", "क्या बे, घूर क्यों रहा है?",
+        "अबे हट, रास्ता रोक के खड़ा है!", "मुँह धो के आया कर!", "चल फूट यहाँ से!",
     ],
+    # about the colour they have on (pedestrians.ts colourOf), to a man (m) or a woman (w)
+    "compliment-m-white": ["भाई, सफ़ेद में तो एकदम नेता जी लग रहे हो!"],
+    "compliment-m-blue": ["ये नीला रंग मस्त जच रहा है भाई!"],
+    "compliment-m-red": ["लाल में तो आग लगा रहे हो भाई!"],
+    "compliment-m-orange": ["वाह, केसरिया! एकदम त्योहार वाला लुक!"],
+    "compliment-m-yellow": ["पीला पहन के तो धूप भी शर्मा जाए, भाई!"],
+    "compliment-m-pink": ["पिंक पहनने का जिगरा चाहिए, मान गए भाई!"],
+    "compliment-m-green": ["हरा रंग बढ़िया है भाई, एकदम फ्रेश!"],
+    "compliment-m-black": ["काले में तो पूरे डॉन लग रहे हो भाई!"],
+    "compliment-m-grey": ["सिंपल पर क्लासी, ग्रे बढ़िया है भाई!"],
+    "compliment-w-white": ["सफ़ेद आप पे बहुत अच्छा लग रहा है जी!"],
+    "compliment-w-blue": ["नीला रंग आप पे बहुत खिल रहा है!"],
+    "compliment-w-red": ["लाल रंग तो आप पे कमाल लग रहा है!"],
+    "compliment-w-orange": ["ये केसरिया रंग बहुत प्यारा है जी!"],
+    "compliment-w-yellow": ["पीले में तो आप एकदम खिली-खिली लग रही हो!"],
+    "compliment-w-pink": ["पिंक आप पे बहुत सुंदर लग रहा है दीदी!"],
+    "compliment-w-green": ["हरा रंग बहुत जच रहा है आप पे!"],
+    "compliment-w-black": ["काले में तो बहुत क्लासी लग रही हो जी!"],
+    "compliment-w-grey": ["ये ग्रे बहुत एलिगेंट है जी!"],
+    "insult-m-white": ["अबे ओ सफ़ेद पोश, बड़ा नेता बन रहा है?"],
+    "insult-m-blue": ["अबे नीले, स्मर्फ बना घूम रहा है?"],
+    "insult-m-red": ["लाल पहन के सांड को बुला रहा है क्या बे?"],
+    "insult-m-orange": ["अबे ओ संतरे, साइड हट!"],
+    "insult-m-yellow": ["अबे ओ हल्दी के डिब्बे!"],
+    "insult-m-pink": ["पिंक में बार्बी बना घूम रहा है बे?"],
+    "insult-m-green": ["अबे ओ हरी मिर्च, ज़्यादा तीखा मत बन!"],
+    "insult-m-black": ["काले में बाउंसर समझ रहा है खुद को?"],
+    "insult-m-grey": ["ये क्या फीका-फीका पहना है, मातम से आया है?"],
+    "insult-w-white": ["ओ मैडम, सफ़ेद में कोई परी नहीं लग रही!"],
+    "insult-w-blue": ["ये नीला किसने चुना, आँखें दुख गईं!"],
+    "insult-w-red": ["लाल पहन के बड़ी हीरोइन बन रही है!"],
+    "insult-w-orange": ["ओ मैडम, ये संतरी रंग? सच में?"],
+    "insult-w-yellow": ["ये पीला देख के तो सर दर्द हो गया!"],
+    "insult-w-pink": ["इतना पिंक? गुड़िया बनी घूम रही है!"],
+    "insult-w-green": ["हरे में तो पूरी सब्ज़ी मंडी लग रही हो!"],
+    "insult-w-black": ["काले में बड़ा एटीट्यूड दिखा रही हो!"],
+    "insult-w-grey": ["ये क्या उदास रंग पहन रखा है!"],
     "ask": [
         "भैया, मेट्रो स्टेशन किधर है?", "इंडिया गेट कैसे जाऊँ?", "सुनिए, कनॉट प्लेस यहीं है?",
         "भाई, यहाँ आसपास पेट्रोल पंप है?", "चांदनी चौक कितनी दूर है?", "भैया, अच्छा ढाबा कहाँ मिलेगा?",
         "भाई, ये कौन सी जगह है?", "जनपथ किस तरफ़ है?", "पालिका बाज़ार कहाँ है?", "भैया, अस्पताल किधर है?",
     ],
+    # K, as he puts his guard up
+    "lilbro": ["लिल ब्रो करवा देगा क्या?", "लिल ब्रो, करवा देगा क्या?", "अरे लिल ब्रो, करवा देगा क्या?"],
     # after draining a carton of protein lassi (the emote): one line, a few takes of it
     "drink": ["आह्ह! मज़ा आ गया बेटा!", "मज़ा आ गया बेटा!", "उफ़्फ़... मज़ा आ गया बेटा!", "वाह! मज़ा आ गया बेटा!"],
 }
@@ -155,23 +216,30 @@ SAID = {
     "greeted": "speaks in a warm, friendly and casual tone at a moderate pace, natural and expressive.",
     "praised": "speaks in a pleased, slightly shy and happy tone at a moderate pace, smiling, natural and expressive.",
     "insulted": "speaks in an offended, angry and sharp tone at a fast pace, loud and very expressive.",
+    "outfit": "speaks in a pleased, chatty and proud tone at a moderate pace, smiling, natural and expressive.",
+    "pestered": "speaks in an annoyed, suspicious and impatient tone at a moderate pace, natural and expressive.",
+    "betrayed": "speaks in a shocked, offended and angry tone at a fast pace, loud and very expressive.",
+    "cold": "speaks in a cold, dismissive and irritated tone at a moderate pace, natural and expressive.",
     "directions": "speaks in a helpful, casual conversational tone at a moderate pace, natural and expressive.",
     # the player's
     "greet": "speaks in a warm, friendly and confident tone at a moderate pace, natural and expressive.",
     "compliment": "speaks in a charming, playful and confident tone at a moderate pace, natural and expressive.",
     "insult": "speaks in a rude, mocking and aggressive tone at a fast pace, loud and very expressive.",
     "ask": "speaks in a polite, casual and curious tone at a moderate pace, natural and expressive.",
+    "lilbro": "asks in a cocky, mocking and taunting tone at a moderate pace, smirking, natural and expressive.",
     "drink": "sighs with deep satisfaction after a cold refreshing drink, then speaks in a happy, relaxed, smiling tone at a moderate pace, very natural and expressive.",
 }
 CLOSE = " The recording is very high quality, close up and clear, with no background noise."
 
-# Each street voice: the speaker, and semitones up or down to make another person of them.
+# Each street voice: the speaker, and how high their voice is, asked of the model in words. Shifting the pitch
+# afterwards instead stretched the sound and muddied it.
 VOICES = [
-    ("m1", "Rohit", 0.0), ("m2", "Aman", 0.0), ("m3", "Rohit", -2.5), ("m4", "Aman", 2.0), ("m5", "Rohit", 2.0),
-    ("w1", "Divya", 0.0), ("w2", "Rani", 0.0), ("w3", "Divya", 2.0),
+    ("m2", "Aman", ""), ("m3", "Rohit", "a deep, low-pitched"), ("m4", "Aman", "a slightly high-pitched"),
+    ("m5", "Rohit", "a rough, slightly high-pitched"), ("w1", "Divya", ""), ("w2", "Rani", ""),
+    ("w3", "Divya", "a slightly low-pitched"),
 ]
-# The player: Aman a little lower, steadier than anyone in the street.
-PLAYER = ("player", "Aman", -1.5)
+# The player: Rohit, the model's clearest Hindi voice, as he is. No one in the street has Rohit as he is.
+PLAYER = ("player", "Rohit", "")
 
 
 def main():
@@ -185,14 +253,15 @@ def main():
     words = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
     rate_hz = model.config.sampling_rate
 
-    def make(vid, speaker, semitones, lines):
+    def make(vid, speaker, pitch, lines):
         # a voice named on the command line is made again; otherwise lines already made are kept
         if fresh or vid in only:
             shutil.rmtree(OUT / vid, ignore_errors=True)
         (OUT / vid).mkdir(parents=True, exist_ok=True)
         torch.manual_seed(sum(map(ord, vid)))
         for kind, texts in lines.items():
-            said = words(f"{speaker} {SAID[kind]}{CLOSE}", return_tensors="pt").to(device)
+            who = f"{speaker}, with {pitch} voice," if pitch else speaker
+            said = words(f"{who} {SAID[kind.split('-')[0]]}{CLOSE}", return_tensors="pt").to(device)
             for n, text in enumerate(texts, 1):
                 if (OUT / vid / f"{kind}-{n}.mp3").exists():
                     continue
@@ -213,20 +282,19 @@ def main():
                     # nothing usable after every try: left out (the game only warns of a missing line) rather than stopping the run
                     print(f"  {vid} {kind}-{n}: skipped", flush=True)
                     continue
-                rate = 2 ** (semitones / 12)
                 with tempfile.NamedTemporaryFile(suffix=".wav") as tmp:
                     soundfile.write(tmp.name, audio, rate_hz)
-                    # up or down in pitch at the same speed; silence trimmed off both ends; levelled loud, as a
-                    # voice raised in the street is
+                    # silence trimmed off both ends; levelled, but not squashed flat: that took the life and the
+                    # clarity out of a voice
                     shape = (
-                        f"asetrate={rate_hz}*{rate:.4f},aresample=44100,atempo={1 / rate:.4f},highpass=f=90,"
+                        "aresample=44100,highpass=f=90,"
                         "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
                         "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
-                        "loudnorm=I=-13:TP=-1:LRA=9"
+                        "loudnorm=I=-15:TP=-1.5:LRA=11"
                     )
                     subprocess.run(
                         ["ffmpeg", "-loglevel", "error", "-y", "-i", tmp.name, "-af", shape, "-ac", "1", "-ar", "44100",
-                         "-c:a", "libmp3lame", "-b:a", "64k", str(OUT / vid / f"{kind}-{n}.mp3")],
+                         "-c:a", "libmp3lame", "-b:a", "96k", str(OUT / vid / f"{kind}-{n}.mp3")],
                         check=True,
                     )
             print(f"{vid} {kind}: {len(texts)} lines", flush=True)
@@ -236,9 +304,9 @@ def main():
     # the player first: the fewest lines, and the ones to try out soonest
     if not only or PLAYER[0] in only:
         make(*PLAYER, PLAYER_LINES)
-    for vid, speaker, semitones in VOICES:
+    for vid, speaker, pitch in VOICES:
         if not only or vid in only:
-            make(vid, speaker, semitones, LINES)
+            make(vid, speaker, pitch, LINES)
     index = {
         "voices": [{"id": vid, "woman": vid.startswith("w")} for vid, *_ in VOICES],
         "lines": {kind: len(texts) for kind, texts in LINES.items()},
