@@ -94,7 +94,7 @@ async function boot() {
   scene.add(buildBasePlane(grid.bounds));
   const world = await createPhysics(grid.bounds);
   buildLandmarks(scene, world, all.roads);
-  const home = buildHome(scene, world);
+  const home = buildHome(scene, world, quality.drawDistance);
 
   // Cars load once and are kept, so switching back is instant.
   const models = new Map<string, Promise<CarModel>>();
@@ -330,8 +330,6 @@ async function boot() {
 
   const sound = new Sound();
   const earAhead = new THREE.Vector3(), aimDir = new THREE.Vector3();
-  /** the figures' meshes still to be drawn once out of sight (see the frame loop); null when there are none */
-  let warmQueue: THREE.Object3D[] | null = null;
   sound.setCar(model.spec);
   const music = new Music();
   music.resumeOnGesture();
@@ -649,6 +647,30 @@ async function boot() {
     carLamps.attach(model);
     carLamps.set(false, false);
   }
+
+  // The people who can be fought, and the rifles, drawn a thousandth of their size in front of the camera behind the
+  // loading screen: nobody waits for shaders at the first punch. Drawn for real, so every pass's shaders are made
+  // (compileAsync makes only the main pass's, and under WebGL took twenty-five seconds for these) and their textures
+  // uploaded. This was done a mesh a frame once the game had begun, which on Linux (WebGL, where each new shader and
+  // texture is slow to reach the graphics card) dragged the first ten seconds down to twenty or thirty frames a second.
+  setLoading('Getting the people ready…', false, 0.98);
+  try {
+    await combat.ready;
+    camera.getWorldDirection(aimDir);
+    combat.warm.position.copy(camera.position).addScaledVector(aimDir, 5);
+    combat.warm.scale.setScalar(0.001);
+    scene.add(combat.warm);
+    combat.armoury.warm(combat.warm.position);
+    for (let i = 0; i < 3; i++) {
+      pipeline.render();
+      await new Promise(requestAnimationFrame);
+    }
+  } catch (err) {
+    console.warn('Figures not readied', err);
+  }
+  scene.remove(combat.warm);
+  combat.armoury.warm(null);
+
   renderer.setAnimationLoop((now: number) => {
     const began = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -819,28 +841,9 @@ async function boot() {
       else torch.position.copy(camera.position);
       torch.target.position.copy(torch.position).addScaledVector(torchDir, 12);
     }
-    // compileAsync makes the main pass's shaders, not the shadow's or the ambient occlusion's: the figures and the
-    // rifles are drawn for real, a thousandth of their size in front of the camera, so the first time the player gets
-    // out is not a stall. One more mesh each frame, then the rifles: all at once it froze the game for most of a second.
-    // out of the car before it is done: the figures may be needed now, whole
-    if (warmQueue && combat.onFoot) for (const m of warmQueue.splice(0)) m.visible = true;
-    const warmNext = warmQueue && !combat.onFoot ? (warmQueue.shift() ?? 'rifles') : null;
-    if (warmNext) {
-      camera.getWorldDirection(aimDir);
-      combat.warm.position.copy(camera.position).addScaledVector(aimDir, 5);
-      combat.warm.scale.setScalar(0.001);
-      scene.add(combat.warm);
-      if (warmNext === 'rifles') combat.armoury.warm(combat.warm.position);
-      else warmNext.visible = true;
-    }
     pipeline.render();
     // the phone's camera reads the frame just drawn, before the browser shows it and clears it
     phone.frame(canvas);
-    if (warmNext === 'rifles') {
-      scene.remove(combat.warm);
-      combat.armoury.warm(null);
-      warmQueue = null;
-    }
     governor(dt, performance.now() - began);
 
     if (firstFrame) {
@@ -854,13 +857,6 @@ async function boot() {
       hideLoading();
       void Promise.all([compile(scene), streamer.readyAll()]).catch((err) => console.warn('Scene shaders not readied', err));
       prefetchNext();
-      // the people who can be fought, drawn once out of sight: nobody waits for shaders at the first punch
-      void combat.ready.then(() => compile(combat.warm)).then(() => {
-        const meshes: THREE.Object3D[] = [];
-        combat.warm.traverse((o) => (o as THREE.Mesh).isMesh && o.visible && meshes.push(o));
-        for (const m of meshes) m.visible = false;
-        warmQueue = meshes;
-      }).catch((err) => console.warn('Figures not readied', err));
       if (gpu.kind === 'software' || otherCard) hud.say(`Drawing on ${gpu.name}: slow graphics. Esc › Graphics says how to use a faster card.`, 9000);
     }
     perf.frames++;

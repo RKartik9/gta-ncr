@@ -12,6 +12,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance' });
   await renderer.init();
   stableBufferNames(renderer);
+  stableBufferNamesGL(renderer);
   renderer.setPixelRatio(topRatio(quality));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   // ACES gives the shoulder and mid-tone punch; the grade in createPipeline() puts back the saturation it eats.
@@ -113,6 +114,59 @@ function stableBufferNames(renderer: THREE.WebGPURenderer) {
   };
 }
 
+/**
+ * The same for WebGL (Linux, and any browser without WebGPU), where it cost more still: every program is linked on
+ * the browser's one graphics thread, a tenth of a second each on this machine's NVIDIA card, and the figures' bones
+ * made some sixty of the hundred and seventy programs at the start. The GLSL writer puts the id in the block's name
+ * ("NodeBuffer_795121") and in the array's ("buffer795121"), and WebGL finds a block by its name when the program is
+ * set up (only then: after that each is bound by its place in the list). So a shader with one such buffer, which is
+ * every skinned figure, has them renamed in its text, and is set up by that name. A shader with more is left as it
+ * was: which of its blocks is which could not be told apart by order alone.
+ * ponytail: reaches into three.js internals (`buildCode`, `_setupBindings`, r186); recheck on a three.js upgrade.
+ */
+function stableBufferNamesGL(renderer: THREE.WebGPURenderer) {
+  type Builder = { buildCode(): void; vertexShader: string; fragmentShader: string };
+  type Binding = { name: string; isUniformsGroup?: boolean; isUniformBuffer?: boolean; isSampledTexture?: boolean };
+  type Backend = {
+    isWebGLBackend?: boolean;
+    gl: WebGL2RenderingContext;
+    createNodeBuilder(object: THREE.Object3D, renderer: THREE.WebGPURenderer): Builder;
+    _setupBindings(bindings: { bindings: Binding[] }[], program: WebGLProgram): void;
+  };
+  const backend = renderer.backend as unknown as Backend;
+  if (!backend.isWebGLBackend) return;
+  const proto = Object.getPrototypeOf(backend.createNodeBuilder(new THREE.Object3D(), renderer)) as Builder;
+  const build = proto.buildCode;
+  const only = (code: string) => {
+    const ids = new Set(code.match(/\bNodeBuffer_\d+\b/g));
+    return ids.size === 1 ? [...ids][0].slice('NodeBuffer_'.length) : null;
+  };
+  proto.buildCode = function () {
+    build.call(this);
+    const id = only(this.vertexShader + this.fragmentShader);
+    if (id === null) return;
+    const rename = (code: string) => code.replace(new RegExp(`\\bNodeBuffer_${id}\\b`, 'g'), 'NodeBuffer_n0').replace(new RegExp(`\\bbuffer${id}\\b`, 'g'), 'buffer_n0');
+    this.vertexShader = rename(this.vertexShader);
+    this.fragmentShader = rename(this.fragmentShader);
+  };
+  // three.js's own set-up, but the one id-named block is looked for by the name it was given above
+  backend._setupBindings = function (bindings, program) {
+    const gl = this.gl;
+    const named = [...new Set(bindings.flatMap((g) => g.bindings).filter((b) => b.isUniformBuffer && /^NodeBuffer_\d+$/.test(b.name)))];
+    let buffers = 0, textures = 0;
+    for (const group of bindings) {
+      for (const binding of group.bindings) {
+        if (binding.isUniformsGroup || binding.isUniformBuffer) {
+          const name = named.length === 1 && binding === named[0] ? 'NodeBuffer_n0' : binding.name;
+          gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, name), buffers++);
+        } else if (binding.isSampledTexture) {
+          gl.uniform1i(gl.getUniformLocation(program, binding.name), textures++);
+        }
+      }
+    }
+  };
+}
+
 /** The render scale a preset starts at and never goes past: its own, but no more pixels than its budget. */
 export function topRatio(quality: Quality) {
   const budget = Math.sqrt((quality.maxMegapixels * 1e6) / Math.max(1, window.innerWidth * window.innerHeight));
@@ -191,6 +245,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   pipeline.outputNode = quality.msaa ? graded : fxaa(graded);
   pipeline.outputColorTransform = false;
   const passes = [scenePass, ...(prePassOf.pass ? [prePassOf.pass] : [])];
+  const webGPU = backendName(renderer) === 'WebGPU';
   // three.js keys every shader by the render context it is drawn in, and a context by how deeply the render call is
   // nested: a pass draws inside the pipeline's render (two deep), compileAsync at the top. So nothing compile() built
   // was ever used, and each new street, landmark and figure was built again in the frame it first showed. Here each
@@ -215,6 +270,11 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
      * but the finished picture), and for everything in the object whether or not it is in view or shown just now.
      */
     async compile(object: THREE.Object3D) {
+      // Not under WebGL (Linux, and any browser without WebGPU): there compileAsync waits a frame or more for each
+      // object in turn, so a map cell waited many seconds to be shown, and the start of it builds every material in
+      // the object at once, so the whole scene after the loading screen froze the game for nine seconds. Under WebGL
+      // compileInBackground already keeps the driver's compiling out of the frame.
+      if (!webGPU) return;
       const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
       object.traverse((o) => {
         // a mesh with nothing in it yet (the route line before there is a route) has no shader to build

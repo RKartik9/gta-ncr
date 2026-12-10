@@ -144,7 +144,7 @@ function plaque() {
  * slabs, cedar and stone over white plaster, a raised infinity pool before the lawn, and a covered carport for six
  * cars by the gate. Built once and kept, like the landmarks; one mesh per material, so about twenty draws.
  */
-export function buildHome(scene: THREE.Scene, world: RAPIER.World) {
+export function buildHome(scene: THREE.Scene, world: RAPIER.World, drawDistance: number) {
   if (!HOME) return null;
   const parts = new Map<Mat, THREE.BufferGeometry[]>();
   const add = (m: Mat, g: THREE.BufferGeometry) => {
@@ -583,12 +583,26 @@ export function buildHome(scene: THREE.Scene, world: RAPIER.World) {
     return l;
   });
   const [homeX, homeZ] = toWorld(3, -17);
+  // Drawn only within the draw distance (and the plot's own size), beyond which the fog hides it whole anyway: the
+  // camera sees six kilometres, so from across the city its twenty-odd photo textures were uploaded at the start and
+  // the house drawn every frame, unseen. Only the meshes: the bulbs stay (see above), and the pool of light keeps to
+  // the night. Shown by update() once the player is near.
+  const body = group.children.filter((o) => (o as THREE.Mesh).isMesh && o !== pool);
+  let shown = true;
+  const show = (on: boolean) => {
+    if (on === shown) return;
+    shown = on;
+    for (const o of body) o.visible = on;
+  };
+  show(false);
   scene.add(group);
 
   return {
     /** Each frame, with where the player (or their car) is: the door opens for them within 3.5 m. */
     update(dt: number, x: number, z: number) {
-      const near = Math.min(1, Math.max(0, (110 - Math.hypot(x - homeX, z - homeZ)) / 30));
+      const away = Math.hypot(x - homeX, z - homeZ);
+      show(away < drawDistance + 80);
+      const near = Math.min(1, Math.max(0, (110 - away) / 30));
       for (const l of bulbs) l.intensity = l.userData.k * near;
       const want = Math.hypot(x - doorX, z - doorZ) < 3.5 ? 1 : 0;
       if (want === open) return;
