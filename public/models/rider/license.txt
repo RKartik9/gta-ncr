@@ -1,5 +1,5 @@
-634230042 Ready Player Me by 634230042
-https://sketchfab.com/3d-models/634230042-ready-player-me-87603950a0c841118c7064434caea9ad
-CC BY 4.0 (the joggers are recoloured as jeans in src/vehicle/rider.ts)
+model.glb: "Avatar Fullbody - Ready Player Me" by Emiliusvgs
+https://sketchfab.com/3d-models/avatar-fullbody-ready-player-me-68839614ac7947a2998148892e2a0c4c
+CC BY 4.0 (the jacket is recoloured white, the boots black and the trousers as jeans in src/vehicle/rider.ts)
 
 face.glb: the player's own FaceBuilder head

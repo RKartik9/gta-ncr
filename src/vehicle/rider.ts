@@ -108,6 +108,8 @@ async function ownFace(figure: Figure): Promise<Figure> {
     if (!m || Array.isArray(m)) return;
     // the shirt is one-sided: from behind and below, its folded collar showed the neck through it like a tear
     if (m.name === 'Wolf3D_Outfit_Top') m.side = THREE.DoubleSide;
+    if (m.name === 'Wolf3D_Outfit_Top' && m.map) m.map = repaint(m.map, whiteJacket);
+    if (m.name === 'Wolf3D_Outfit_Footwear' && m.map) m.map = repaint(m.map, blackShoes);
     if (m.name === 'Wolf3D_Outfit_Bottom' && m.map) {
       m.map = denim(m.map);
       m.roughness = 0.9;
@@ -124,7 +126,7 @@ async function ownFace(figure: Figure): Promise<Figure> {
 }
 
 /**
- * The outfit's black cargo joggers as blue jeans. The texture's shading (folds, seams, pockets, the stitching) is
+ * The outfit's grey trousers as blue jeans. The texture's shading (folds, seams, pockets, the stitching) is
  * kept: its brightness is mapped from dark indigo up to worn mid-blue, with a fine diagonal twill over it.
  */
 function denim(source: THREE.Texture) {
@@ -153,6 +155,46 @@ function denim(source: THREE.Texture) {
   t.image = c;
   t.needsUpdate = true;
   return t;
+}
+
+/** A copy of `source` with every pixel passed through `paint` (0 to 1 each, the texture's own colour space). */
+function repaint(source: THREE.Texture, paint: (r: number, g: number, b: number) => [number, number, number]) {
+  const img = source.image as CanvasImageSource & { width: number; height: number };
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  const data = g.getImageData(0, 0, c.width, c.height), d = data.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const [r, gr, b] = paint(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255);
+    d[i] = r * 255;
+    d[i + 1] = gr * 255;
+    d[i + 2] = b * 255;
+  }
+  g.putImageData(data, 0, 0);
+  const t = source.clone();
+  t.image = c;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * The open jacket (brown, lined in teal, in the model as made) in off-white, its folds and seams kept as shade. The
+ * T-shirt under it is the near-black part of the same texture and stays black.
+ */
+function whiteJacket(r: number, g: number, b: number): [number, number, number] {
+  const l = (r + g + b) / 3;
+  if (Math.max(r, g, b) < 0.2) return [l * 0.5, l * 0.5, l * 0.5];
+  const v = Math.min(1, 0.6 + l * 0.6);
+  return [v * 0.96, v * 0.95, v * 0.92];
+}
+
+/** The boots in black, on soles a shade lighter (the pale parts of the texture). */
+function blackShoes(r: number, g: number, b: number): [number, number, number] {
+  const l = (r + g + b) / 3;
+  const v = l > 0.5 ? 0.25 + l * 0.2 : l * 0.25;
+  return [v, v, v];
 }
 
 const a = new THREE.Vector3(), b = new THREE.Vector3(), turn = new THREE.Quaternion(), world = new THREE.Quaternion(), parent = new THREE.Quaternion();
