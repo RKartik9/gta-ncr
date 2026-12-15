@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { color, normalWorld, positionWorld, uniform } from 'three/tsl';
+import { normalWorld, positionWorld, uniform } from 'three/tsl';
 import { onNight } from '../render/sky.ts';
 import { poolTexture } from './props.ts';
 import { CITY } from '../config.ts';
@@ -126,7 +126,8 @@ function floodlit(colour: number, glow: number, extra: THREE.MeshStandardNodeMat
   const underside = normalWorld.y.negate().max(0).mul(1.5).add(1);
   // each lamp throws its own fan up the wall: bright and dark scallops along the foot, gone by 18 m up
   const fans = positionWorld.x.add(positionWorld.z).mul(1.3).sin().mul(0.22).mul(positionWorld.y.div(18).clamp(0, 1).oneMinus()).add(1);
-  m.emissiveNode = color(new THREE.Color(colour).lerp(new THREE.Color(0xffd28a), 0.45)).mul(night.mul(glow).mul(thinning).mul(underside).mul(fans));
+  // colour and strength as uniforms, not written into the shader, so every stone shares one shader (and one pipeline)
+  m.emissiveNode = uniform(new THREE.Color(colour).lerp(new THREE.Color(0xffd28a), 0.45)).mul(night.mul(uniform(glow)).mul(thinning).mul(underside).mul(fans));
   return m;
 }
 

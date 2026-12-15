@@ -574,8 +574,10 @@ function buildSignals(spots: [number, number, number][], chunks: Chunks): Loose[
     ...[0xff2a1c, 0xffb21c, 0x24e06a].map((colour, k) => cached(`m-signal-lamp-${k}`, () => {
       const m = std({ roughness: 0.3 });
       const on = attribute('icol', 'vec3')[(['x', 'y', 'z'] as const)[k]];
-      m.colorNode = vec4(mix(color(0x111111), color(colour), on), 1);
-      m.emissiveNode = color(colour).mul(mix(float(0.15), float(6), on));
+      // the colour as a uniform, not written into the shader, so the three lamps share one shader (and one pipeline)
+      const lamp = uniform(new THREE.Color(colour));
+      m.colorNode = vec4(mix(color(0x111111), lamp, on), 1);
+      m.emissiveNode = lamp.mul(mix(float(0.15), float(6), on));
       return m;
     })),
   ];

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, float, floor, fract, hash, max, min, mix, normalWorld, positionWorld, select, sign, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { cameraPosition, float, floor, fract, hash, max, min, mix, normalWorld, positionWorld, select, sign, smoothstep, step, texture, uniform, uv, vec3, vertexColor } from 'three/tsl';
 
 /**
  * Rooms behind the windows of a facade, as light: each pane looks into a box of its own (back wall, side walls,
@@ -14,7 +14,8 @@ import { cameraPosition, float, floor, fract, hash, max, min, mix, normalWorld, 
  */
 export function windowInteriors(orm: THREE.Texture, bays: number, floors: number, bayWidth: number, floorHeight: number) {
   const glow = uniform(0);
-  const grid = uv().mul(vec2(bays, floors));
+  // the sizes as uniforms, not written into the shader, so every facade shares one shader (and one pipeline)
+  const grid = uv().mul(uniform(new THREE.Vector2(bays, floors)));
   const cell = floor(grid);
   const local = fract(grid);
   // one building's tint differs from the next, so its windows do too; the cell sets which window of it this is
@@ -28,7 +29,7 @@ export function windowInteriors(orm: THREE.Texture, bays: number, floors: number
   const along = vec3(n.z, 0, n.x.negate()).normalize();
   const view = positionWorld.sub(cameraPosition).normalize();
   // in the room's units: it spans the cell, -1..1 each way, and is 4 m deep (so its depth runs 0..1)
-  const rx = view.dot(along).div(bayWidth / 2), ry = view.y.div(floorHeight / 2), rz = max(view.dot(n).negate(), 0.05).div(4);
+  const rx = view.dot(along).div(uniform(bayWidth / 2)), ry = view.y.div(uniform(floorHeight / 2)), rz = max(view.dot(n).negate(), 0.05).div(4);
   const depth = float(1);
   const px = local.x.mul(2).sub(1), py = local.y.mul(2).sub(1);
   // distance along the ray to each pair of walls: the side it is heading for, from where it enters

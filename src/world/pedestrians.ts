@@ -2,7 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Road } from './tile.ts';
-import { attribute, luminance, materialColor, mix, normalLocal, positionLocal, step, textureLoad, uint, uvec2, vertexIndex } from 'three/tsl';
+import { attribute, luminance, materialColor, mix, normalLocal, positionLocal, step, textureLoad, uint, uniform, uvec2, vertexIndex } from 'three/tsl';
 import { Instances, instanced } from '../render/instances.ts';
 import { type Pose, type V3, posedFigures } from '../vehicle/rider.ts';
 import { shout } from '../hud/shouts.ts';
@@ -234,8 +234,10 @@ async function walkCycle(file: string, height: number, count: number, scene: THR
     return t;
   };
   const whereTex = texture(where), facingTex = texture(facing);
+  // the counts as uniforms, not written into the shader: every figure then shares one shader (and one pipeline)
+  const perFrame = uniform(verts, 'uint');
   const pose = () => {
-    const i = attribute('iframe', 'float').toUint().mul(uint(verts)).add(vertexIndex);
+    const i = attribute('iframe', 'float').toUint().mul(perFrame).add(vertexIndex);
     const at = uvec2(i.mod(uint(POSE_WIDTH)), i.div(uint(POSE_WIDTH)));
     positionLocal.assign(textureLoad(whereTex, at).xyz);
     normalLocal.assign(textureLoad(facingTex, at).xyz);

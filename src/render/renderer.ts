@@ -37,13 +37,21 @@ export async function createRenderer(canvas: HTMLCanvasElement, quality: Quality
  * ponytail: reaches into three.js internals (`_pipelines`, r186); recheck on a three.js upgrade.
  */
 function compileInBackground(renderer: THREE.WebGPURenderer) {
-  const pipelines = (renderer as unknown as { _pipelines: { getForRender(o: unknown, promises: Promise<void>[] | null): unknown; updateForRender(o: unknown): void } })._pipelines;
+  type Pipelines = { getForRender(o: unknown, promises: Promise<void>[] | null): unknown; updateForRender(o: unknown): void; _releasePipeline(p: unknown): void; _releaseProgram(p: unknown): void };
+  const pipelines = (renderer as unknown as { _pipelines: Pipelines })._pipelines;
   // three.js only needs somewhere to put the promises; nobody waits on them
   const ignored: Promise<void>[] = [];
   pipelines.updateForRender = (renderObject) => {
     pipelines.getForRender(renderObject, ignored);
     ignored.length = 0;
   };
+  // Once built, a pipeline is kept. three.js threw one away as soon as nothing drew with it, and built it again the
+  // next time it was needed: a street gone and another like it come, and above all a mesh whose parts differ in side
+  // (the traffic's canvas hoods on closed tubs), which the shadow pass draws part by part under one cache entry, so
+  // it swapped between two pipelines, each thrown away and rebuilt, hundreds of times a second. On Windows Direct3D
+  // compiles every one afresh, and that queue held each new street, car and figure back for seconds.
+  // ponytail: never freed; a few hundred pipelines and their shader text, a few tens of MB at most.
+  pipelines._releasePipeline = pipelines._releaseProgram = () => {};
 }
 
 /**

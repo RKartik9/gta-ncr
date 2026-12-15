@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { color, uniform } from 'three/tsl';
+import { uniform } from 'three/tsl';
 import { CITY } from '../config.ts';
 import { onNight } from '../render/sky.ts';
 import { barkTexture, leafCardTexture, leafTexture } from '../render/textures.ts';
@@ -78,7 +78,8 @@ function materials(): Record<Mat, THREE.Material> {
   /** Lit from within after dark: `strength` of warm light at full night, a little even by day. */
   const glowing = (params: THREE.MeshStandardNodeMaterialParameters, glow: number, strength: number, day = 0) => {
     const m = new THREE.MeshStandardNodeMaterial(params);
-    m.emissiveNode = color(glow).mul(night.mul(strength).add(day));
+    // as uniforms, not written into the shader, so every glowing material shares one shader (and one pipeline)
+    m.emissiveNode = uniform(new THREE.Color(glow)).mul(night.mul(uniform(strength)).add(uniform(day)));
     return m;
   };
   const leaf = leafTexture();
