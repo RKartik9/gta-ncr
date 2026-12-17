@@ -6,6 +6,7 @@ import { attribute, luminance, materialColor, mix, normalLocal, positionLocal, s
 import { Instances, instanced } from '../render/instances.ts';
 import { type Pose, type V3, posedFigures } from '../vehicle/rider.ts';
 import { shout } from '../hud/shouts.ts';
+import { GLANCE, QUERY_GROUPS, wayOut } from '../character/steer.ts';
 
 /** A walk cycle in this many frozen frames; each walker is drawn in whichever frame its stride has reached. One more, after them, is standing. */
 const FRAMES = 16;
@@ -81,6 +82,11 @@ export interface Walker {
   quiet: number;
   /** seconds until they turn on the driver who nearly ran them down; 0 if nobody did */
   grudge: number;
+  /** the way they are running, or picking their way back to the pavement; and seconds until they next look for a better one */
+  way: number;
+  glance: number;
+  /** seconds they have been trying to walk and getting nowhere */
+  stuck: number;
   /** where they stood at the start of the frame, for sweeping the way they went for walls */
   ox: number;
   oz: number;
@@ -94,8 +100,6 @@ const PUSH = 2.2, RANGE = 0.32, WALL_PUSH = 3.5, WALL_RANGE = 0.18;
 const RELAX = 0.5;
 /** How far ahead along the pavement they aim. */
 const LOOK = 2.5;
-/** what a walker can bump into in the physics world: everything but the ground */
-const QUERY_GROUPS = (0x0020 << 16) | (0xffff & ~0x0002);
 
 /**
  * Walk cycle frame k: legs and arms swinging in opposite pairs, the knee folding as the foot comes through.
@@ -301,7 +305,7 @@ export class Pedestrians {
     for (let i = 0; i < count; i++) {
       this.walkers.push({
         on: false, side: { pts: [], width: 0 }, seg: 0, decide: 0, tx: 0, tz: 0, hurry: 0, t: 0, dir: 1, speed: 1.3, lane: 0, x: 0, z: 0, vx: 0, vz: 0, yaw: 0, phase: 0, scale: 1, figure: 0, top: new THREE.Color(1, 1, 1), bottom: new THREE.Color(1, 1, 1),
-        state: 'walk', timer: 0, vy: 0, y: 0, nerve: 0.5, quiet: 0, grudge: 0, ox: 0, oz: 0,
+        state: 'walk', timer: 0, vy: 0, y: 0, nerve: 0.5, quiet: 0, grudge: 0, way: 0, glance: 0, stuck: 0, ox: 0, oz: 0,
       });
     }
     if (!count) return;
@@ -400,7 +404,7 @@ export class Pedestrians {
     Object.assign(w, {
       on: true, side, seg: at.seg, t: at.t, dir, speed, lane, x, z, vx: at.fx * speed, vz: at.fz * speed, yaw: Math.atan2(at.fx, at.fz),
       phase: Math.random(), scale: 0.95 + Math.random() * 0.1, figure: Math.floor(Math.random() * this.frames.length), top: pick(TOPS), bottom: pick(BOTTOMS), state: 'walk', timer: 0, y: 0, vy: 0,
-      decide: 3 + Math.random() * 15, hurry: 0, nerve: Math.random(), quiet: 0, grudge: 0, ox: x, oz: z,
+      decide: 3 + Math.random() * 15, hurry: 0, nerve: Math.random(), quiet: 0, grudge: 0, glance: 0, stuck: 0, ox: x, oz: z,
     });
   }
 
@@ -411,8 +415,11 @@ export class Pedestrians {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       for (const n of this.buckets.get(`${bx + i},${bz + j}`) ?? []) {
         const pts = this.sides[n].pts;
-        for (let k = 0; k < pts.length; k += 2) {
-          const dk = Math.hypot(pts[k] - w.x, pts[k + 1] - w.z);
+        // to the pavement itself, not its corners: those can be a whole block apart on a straight road
+        for (let k = 0; k < pts.length - 2; k += 2) {
+          const ax = pts[k], az = pts[k + 1], bx = pts[k + 2] - ax, bz = pts[k + 3] - az;
+          const u = Math.max(0, Math.min(1, ((w.x - ax) * bx + (w.z - az) * bz) / (bx * bx + bz * bz || 1)));
+          const dk = Math.hypot(ax + bx * u - w.x, az + bz * u - w.z);
           if (dk < d) [best, seg, d] = [this.sides[n], k / 2, dk];
         }
       }
@@ -421,7 +428,7 @@ export class Pedestrians {
       w.on = false;
       return;
     }
-    Object.assign(w, { state: 'walk', side: best, seg: Math.min(seg, best.pts.length / 2 - 2), t: 0, dir: Math.random() < 0.5 ? 1 : -1, decide: 8 + Math.random() * 12, hurry: 0, y: 0, vy: 0 });
+    Object.assign(w, { state: 'walk', side: best, seg, t: 0, dir: Math.random() < 0.5 ? 1 : -1, decide: 8 + Math.random() * 12, hurry: 0, stuck: 0, y: 0, vy: 0 });
   }
 
   isWoman(w: Walker) {
@@ -623,26 +630,16 @@ export class Pedestrians {
           hit = Math.max(hit, struck);
           continue;
         }
-        // straight away from the trouble, as fast as they can go, sliding along whatever is in the way
-        const dx = w.x - w.tx, dz = w.z - w.tz, d = Math.hypot(dx, dz) || 1, pace = 4.2;
-        w.vx = (dx / d) * pace;
-        w.vz = (dz / d) * pace;
-        const solid = this.world.projectPoint({ x: w.x, y: 0.9, z: w.z }, false, undefined, QUERY_GROUPS);
-        if (solid && !solid.isInside) {
-          let nx = w.x - solid.point.x, nz = w.z - solid.point.z;
-          const gap = Math.hypot(nx, nz);
-          if (gap < 0.6 && gap > 1e-4) {
-            nx /= gap;
-            nz /= gap;
-            const into = w.vx * nx + w.vz * nz;
-            if (into < 0) [w.vx, w.vz] = [w.vx - into * nx, w.vz - into * nz];
-            if (gap < RADIUS) [w.x, w.z] = [w.x + nx * (RADIUS - gap), w.z + nz * (RADIUS - gap)];
-          }
-        }
+        // away from the trouble as fast as they can go, by whichever way there is room to run; they turn into it as
+        // they go, and the sweep at the end of the frame slides them along anything they brush against
+        const dx = w.x - w.tx, dz = w.z - w.tz, d = Math.hypot(dx, dz), pace = 4.2;
+        this.look(w, Math.atan2(dx, dz), dt);
+        const turn = Math.atan2(Math.sin(w.way - w.yaw), Math.cos(w.way - w.yaw));
+        w.yaw += Math.max(-8 * dt, Math.min(8 * dt, turn));
+        w.vx = Math.sin(w.yaw) * pace;
+        w.vz = Math.cos(w.yaw) * pace;
         w.x += w.vx * dt;
         w.z += w.vz * dt;
-        const turn = Math.atan2(Math.sin(Math.atan2(w.vx, w.vz) - w.yaw), Math.cos(Math.atan2(w.vx, w.vz) - w.yaw));
-        w.yaw += Math.max(-8 * dt, Math.min(8 * dt, turn));
         w.phase = (w.phase + (pace * dt) / (STRIDE * 1.7)) % 1;
         // far enough, or long enough: back to the nearest pavement and on with the day
         if ((w.timer -= dt) > 0 && d < 45) continue;
@@ -748,6 +745,11 @@ export class Pedestrians {
       const el = Math.hypot(ex, ez) || 1;
       ex /= el;
       ez /= el;
+      // well off the pavement (they ran from something): back to it round whatever is in between, not through it
+      if (Math.hypot(here.x - w.x, here.z - w.z) > 2.5) {
+        this.look(w, Math.atan2(ex, ez), dt);
+        [ex, ez] = [Math.sin(w.way), Math.cos(w.way)];
+      }
       let fx = (ex * w.speed - w.vx) / RELAX, fz = (ez * w.speed - w.vz) / RELAX;
       let limit = w.speed * 1.4;
 
@@ -849,7 +851,20 @@ export class Pedestrians {
     // shoving), the way from where they stood to where they are now is swept, stopping a body's width short of
     // anything solid and sliding along it. The walls are thin shells, not solids: once through one, someone was
     // inside a building for good, and the push off the nearest wall then held them in.
-    for (const w of live) this.sweep(w);
+    for (const w of live) {
+      this.sweep(w);
+      const went = Math.hypot(w.x - w.ox, w.z - w.oz);
+      // running and held up: look for another way at once
+      if (w.state === 'flee' && went < 1.2 * dt) w.glance = 0;
+      if (w.state !== 'walk' && w.state !== 'cross') w.stuck = 0;
+      else if (went > w.speed * 0.25 * dt) w.stuck = Math.max(0, w.stuck - dt);
+      else if ((w.stuck += dt) > 1.5) {
+        // getting nowhere: back the way they came, or for one crossing, to whichever pavement is nearest
+        w.stuck = 0;
+        if (w.state === 'cross') this.attach(w);
+        else w.dir = -w.dir as 1 | -1;
+      }
+    }
 
     this.positions.length = 0;
     for (const w of live) if (w.on && (w.state === 'walk' || w.state === 'cross' || w.state === 'flee')) this.positions.push({ x: w.x, z: w.z });
@@ -858,12 +873,29 @@ export class Pedestrians {
     return hit;
   }
 
+  /** Every `GLANCE`, `w` picks the way to go to get as near as there is room to heading `to`. */
+  private look(w: Walker, to: number, dt: number) {
+    if ((w.glance -= dt) > 0) return;
+    w.glance = GLANCE;
+    w.way = wayOut(this.world, w.x, w.z, to, w.yaw);
+  }
+
   private sweep(w: Walker) {
     const dx = w.x - w.ox, dz = w.z - w.oz, len = Math.hypot(dx, dz);
     if (len < 1e-4) return;
     const ux = dx / len, uz = dz / len;
     const hit = this.cast(w.ox, w.oz, ux, uz, len + RADIUS);
     if (!hit) return;
+    if (hit.timeOfImpact === 0) {
+      // Something solid has come to stand where they are (a car pulling up, a bin knocked over): every way is blocked
+      // from in there, and they stuck fast. Out by the nearest side, a step at a time.
+      const side = this.world.projectPoint({ x: w.ox, y: 0.9, z: w.oz }, false, undefined, QUERY_GROUPS);
+      if (side?.isInside) {
+        const sx = side.point.x - w.ox, sz = side.point.z - w.oz, d = Math.hypot(sx, sz) || 1, out = Math.min(d + RADIUS, 0.12);
+        [w.x, w.z] = [w.ox + (sx / d) * out, w.oz + (sz / d) * out];
+        return;
+      }
+    }
     let nx = hit.normal.x, nz = hit.normal.z;
     const nl = Math.hypot(nx, nz) || 1;
     [nx, nz] = [nx / nl, nz / nl];

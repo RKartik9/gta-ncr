@@ -6,7 +6,8 @@ import { type PlayerLine, playerSays, shout } from '../hud/shouts.ts';
 import { STRIKE_GROUPS } from '../world/physics.ts';
 import type { Traffic } from '../world/traffic.ts';
 import { clamp } from '../util.ts';
-import { Brain } from './brain.ts';
+import { Brain, type Scene } from './brain.ts';
+import { wayOut } from './steer.ts';
 import { Blood } from './blood.ts';
 import { DRINK, Fighter, type Move, type Ring, type Thump, wrap } from './fighter.ts';
 import { Lassi } from './lassi.ts';
@@ -888,7 +889,10 @@ export class Combat implements Ring {
     // at the wheel, the player is got at through the driver's door
     const p = this.onFoot || !car ? this.where(_p) : this.door(car, car.bike || car.spec.cockpitCamera[0] >= 0 ? 1 : -1, _p);
     const c = car?.group.position ?? p;
-    const scene = { player: me, x: p.x, z: p.z, onFoot: this.onFoot, cx: c.x, cz: c.z };
+    const scene: Scene = {
+      player: me, x: p.x, z: p.z, onFoot: this.onFoot, cx: c.x, cz: c.z,
+      wayOut: (f, away) => wayOut(this.world, f.pos.x, f.pos.z, away, f.yaw, f.body.body),
+    };
     for (const [f, npc] of this.npcs) {
       const away = Math.hypot(f.pos.x - p.x, f.pos.z - p.z);
       const dead = f.state === 'down' && f.health <= 0;

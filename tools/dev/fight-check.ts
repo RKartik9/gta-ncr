@@ -2,6 +2,7 @@
 // Run with: node tools/dev/fight-check.ts
 import RAPIER from '@dimforge/rapier3d-compat';
 import { BODY_MASS, CharacterBody, Ragdoll, SHIN_L, THIGH_L } from '../../src/character/ragdoll.ts';
+import { GLANCE, wayOut } from '../../src/character/steer.ts';
 import { GROUND_GROUPS, stepWorld } from '../../src/world/physics.ts';
 
 await RAPIER.init();
@@ -71,6 +72,30 @@ console.log('\nOn their feet');
     man.drive(0, 5.5, dt);
   });
   check(jolt < 1 && Math.abs(man.body.linvel().z) < 0.1, `runs into a wall and just stops (felt ${jolt.toFixed(2)}, left at ${man.body.linvel().z.toFixed(2)} m/s)`);
+}
+
+console.log('\nRunning away');
+for (const [name, walls] of [
+  ['a wall across the way', [[0, 6, 12, 0.2]]],
+  ['a corner', [[0, 6, 12, 0.2], [4, 0, 0.2, 12]]],
+  ['a yard with the way out behind him', [[0, 6, 4, 0.2], [4, 2, 0.2, 4], [-4, 2, 0.2, 4]]],
+] as [string, number[][]][]) {
+  fresh();
+  for (const [x, z, hx, hz] of walls) world.createCollider(RAPIER.ColliderDesc.cuboid(hx, 3, hz).setTranslation(x, 3, z));
+  const man = new CharacterBody(world);
+  man.place(0, 0, 0);
+  // a query sees a collider only once the world has been stepped with it in
+  steps(dt);
+  // trouble is 3 m behind him, so straight away from it is straight into the wall
+  let way = 0, held = 0, ran = 0;
+  steps(8, (t) => {
+    const p = man.body.translation(), v = man.body.linvel(), speed = Math.hypot(v.x, v.z);
+    if (t % GLANCE < dt) way = wayOut(world, p.x, p.z, Math.atan2(p.x, p.z + 3), way, man.body);
+    man.drive(Math.sin(way) * 4.6, Math.cos(way) * 4.6, dt);
+    ran += speed * dt;
+    if (t > 1 && speed < 1) held += dt;
+  });
+  check(held < 0.5 && ran > 25, `${name}: ran ${ran.toFixed(0)} m, held up ${held.toFixed(2)} s`);
 }
 
 console.log('\nRun down');

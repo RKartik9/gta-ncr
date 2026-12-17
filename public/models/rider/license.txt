@@ -1,5 +1,8 @@
-model.glb: "Avatar Fullbody - Ready Player Me" by Emiliusvgs
-https://sketchfab.com/3d-models/avatar-fullbody-ready-player-me-68839614ac7947a2998148892e2a0c4c
-CC BY 4.0 (the jacket is recoloured white, the boots black and the trousers as jeans in src/vehicle/rider.ts)
+model.glb: one figure put together from two, both CC BY 4.0, both made with Ready Player Me
+  the jacket, the boots and the body: "634230020 My Avatar" by 634230020
+  https://sketchfab.com/3d-models/6884bc5f4ffb4079b13b7e1bbb6e9301
+  the jeans: "634230012 My Avatar" by 634230012
+  https://sketchfab.com/3d-models/7d8752bce2224d719ecd45219ff003b3
+(changes: the parts were merged onto one skeleton; the hair, eyes, teeth and skin texture were left out)
 
 face.glb: the player's own FaceBuilder head

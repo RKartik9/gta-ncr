@@ -1,4 +1,5 @@
 import { type Fighter, type MoveName, wrap } from './fighter.ts';
+import { GLANCE } from './steer.ts';
 
 /** What an NPC on foot makes of things each frame. */
 export interface Scene {
@@ -10,6 +11,8 @@ export interface Scene {
   /** the middle of the player's car: what is hammered on while they sit in it */
   cx: number;
   cz: number;
+  /** the way for `f` to run to get away, heading `away` if there is room that way */
+  wayOut(f: Fighter, away: number): number;
 }
 
 /** metres between two people at which a punch lands, and a kick */
@@ -37,6 +40,8 @@ export class Brain {
   private saw = false;
   private bored = 0;
   private running = 0;
+  private way = 0;
+  private glance = 0;
   private stamps = 0;
 
   constructor(nerve: number, mode: Brain['mode'] = 'fight') {
@@ -75,8 +80,9 @@ export class Brain {
     if (this.mode === 'leave') return true;
     if (this.mode === 'flee') {
       this.running += dt;
-      it.vx = (-dx / d) * 4.6;
-      it.vz = (-dz / d) * 4.6;
+      if ((this.glance -= dt) <= 0) [this.way, this.glance] = [scene.wayOut(f, Math.atan2(-dx, -dz)), GLANCE];
+      it.vx = Math.sin(this.way) * 4.6;
+      it.vz = Math.cos(this.way) * 4.6;
       return this.running > 7 || d > 35;
     }
     if (f.health < 25 && this.nerve < 0.8) {
